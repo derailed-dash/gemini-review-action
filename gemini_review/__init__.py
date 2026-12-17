@@ -69,6 +69,7 @@ from .context import (
 )
 from .decisions import (
     DECISIONS_API_VERSION,
+    DECISIONS_ENTERPRISE_SUPPORTED_LOCATIONS,
     DECISIONS_INPUT_TOKEN_LIMIT,
     DECISIONS_MODEL,
     DECISIONS_SUPPORTED_IMAGE_MIMES,
@@ -80,6 +81,7 @@ from .decisions import (
     call_decisions,
     estimate_decision_tokens,
     extract_decision_usage,
+    is_decisions_supported_on_vertexai,
 )
 from .developer_knowledge import (
     get_google_auth_headers,
@@ -265,6 +267,7 @@ __all__ = [
     "get_triage_threshold",
     "get_visual_diff_media_resolution",
     "DECISIONS_API_VERSION",
+    "DECISIONS_ENTERPRISE_SUPPORTED_LOCATIONS",
     "DECISIONS_INPUT_TOKEN_LIMIT",
     "DECISIONS_MODEL",
     "DECISIONS_SUPPORTED_IMAGE_MIMES",
@@ -276,6 +279,7 @@ __all__ = [
     "call_decisions",
     "estimate_decision_tokens",
     "extract_decision_usage",
+    "is_decisions_supported_on_vertexai",
     "DynamicContextSelection",
     "ResolvedItem",
     "fetch_review_threads",

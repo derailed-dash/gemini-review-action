@@ -1,4 +1,4 @@
-"""Decisions API Wave 2 Pre-Flight PR Router (gemini-decision-1).
+"""Decisions API Wave 2 Pre-Flight PR Router (gemini-decision-2).
 
 Classifies each Pull Request in a single calibrated prefill call before the main
 review begins — without downloading or re-reading the full repository baseline.
@@ -31,11 +31,13 @@ from gemini_review.config import (
 )
 from gemini_review.decisions import (
     DECISIONS_INPUT_TOKEN_LIMIT,
+    DECISIONS_MODEL,
     MAX_DECISIONS_QUESTIONS,
     DecisionsBlockedError,
     build_decision_input_blocks,
     call_decisions,
     estimate_decision_tokens,
+    is_decisions_supported_on_vertexai,
 )
 from gemini_review.skills import read_skill_instructions
 
@@ -390,15 +392,18 @@ def run_preflight_router(
     threshold: float = DEFAULT_PREFLIGHT_CONFIDENCE_THRESHOLD,
     max_skills: int = DEFAULT_PREFLIGHT_MAX_SKILLS,
     use_vertexai: bool = False,
+    vertex_location: str | None = "global",
 ) -> PreflightRoutingResult | None:
     """Execute one Decisions API pre-flight classification call and return routing decisions.
 
-    Returns ``None`` on Vertex AI / Enterprise clients, quota/token limit breaches, empty diffs,
-    or API/safety errors so callers cleanly fall back to baseline behaviour.
+    Returns ``None`` on unsupported single-region Gemini Platform (Vertex AI) locations,
+    quota/token limit breaches, empty diffs, or API/safety errors so callers cleanly fall
+    back to baseline behaviour.
     """
-    if use_vertexai:
+    if use_vertexai and not is_decisions_supported_on_vertexai(vertex_location):
         print(
-            "Pre-flight router: skipped on Vertex AI / Enterprise (gemini-decision-1 requires Gemini Developer API).",
+            f"Pre-flight router: skipped on Gemini Platform location '{vertex_location or ''}' "
+            f"({DECISIONS_MODEL} supports global, us, eu multi-region endpoints).",
             file=sys.stderr,
         )
         return None
@@ -430,7 +435,12 @@ def run_preflight_router(
         return None
 
     try:
-        dec_result = call_decisions(client, input_blocks=input_blocks, questions=questions)
+        dec_result = call_decisions(
+            client,
+            input_blocks=input_blocks,
+            questions=questions,
+            use_vertexai=use_vertexai,
+        )
     except DecisionsBlockedError as blocked_err:
         print(
             f"Warning: Pre-flight router blocked by Decisions API ({blocked_err}). Using default settings.",
@@ -511,7 +521,7 @@ def run_preflight_router(
     )
     fallback_note = " [upward-fallback]" if upward_fallback else ""
     print(
-        f"Pre-flight router (gemini-decision-1): complexity='{complexity}' "
+        f"Pre-flight router ({dec_result.model}): complexity='{complexity}' "
         f"(conf={comp_conf if comp_conf is not None else 'n/a'}), "
         f"thinking_level='{thinking_level}'{fallback_note}, risks=[{risk_desc}], "
         f"dev_docs={dev_desc}, matched_skills=[{skill_desc}], "

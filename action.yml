@@ -91,7 +91,7 @@ inputs:
     required: false
     default: ''
   enable_preflight_router:
-    description: 'Run the Decisions API pre-flight PR router (gemini-decision-1) to route thinking_level, pre-inject matched skills into Turn 2, and gate Developer Knowledge tools (Gemini Developer API only; skipped on Vertex AI).'
+    description: 'Run the Decisions API pre-flight PR router (gemini-decision-2) to route thinking_level, pre-inject matched skills into Turn 2, and gate Developer Knowledge tools (Gemini Developer API and Gemini Platform global/us/eu endpoints; skipped on single-region locations).'
     required: false
     default: 'true'
   preflight_confidence_threshold:
@@ -147,7 +147,7 @@ inputs:
     required: false
     default: 'medium'
   triage_engine:
-    description: "Issue triage classification engine: 'auto' (default: Gemini Decisions API on Developer API with automatic generate_content fallback), 'decisions', or 'generate_content'."
+    description: "Issue triage classification engine: 'auto' (default: gemini-decision-2 Decisions API on Gemini Developer API and Gemini Platform global/us/eu endpoints with automatic generate_content fallback), 'decisions', or 'generate_content'."
     required: false
     default: 'auto'
   triage_threshold:

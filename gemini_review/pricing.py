@@ -107,6 +107,13 @@ RATES: dict[str, Rate] = {
             "the promo is paid as a credit back, and Cyber Permissive is excluded from it"
         ),
     ),
+    "gemini-decision-2": Rate(
+        input=0.10,
+        output=0.00,
+        label="Gemini Decision 2",
+        cache_read=1.0,
+        note="standard tier; 0 output tokens, context caching not supported",
+    ),
     "gemini-decision-1": Rate(
         input=0.10,
         output=0.00,
@@ -289,7 +296,7 @@ def estimate_cost(usage: dict, model: str | None, config: dict | None = None, to
             candidates_cost *= multiplier
             context_selection_cost *= multiplier
 
-    # Pre-flight router cost (runs on gemini-decision-1 at flat standard input rate, never scaled by main model tier)
+    # Pre-flight router cost (runs on gemini-decision-2 at flat standard input rate, never scaled by main model tier)
     raw_preflight_tokens = usage.get("preflight_router_input_tokens")
     preflight_input_tokens = (
         max(0, int(raw_preflight_tokens))
@@ -299,7 +306,7 @@ def estimate_cost(usage: dict, model: str | None, config: dict | None = None, to
         and raw_preflight_tokens not in (float("inf"), float("-inf"))
         else 0
     )
-    preflight_rate = RATES.get("gemini-decision-1")
+    preflight_rate = RATES.get("gemini-decision-2")
     preflight_cost = (preflight_input_tokens / 1e6 * preflight_rate.input) if preflight_rate else 0.0
 
     if cached > 0:

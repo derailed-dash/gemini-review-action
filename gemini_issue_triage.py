@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
 Description: Runs an automated GitHub Issue triage using the Google GenAI SDK.
-By default on the Gemini Developer API, uses the Gemini Decisions API
-(``gemini-decision-1`` on ``v1beta``) to score every repository label (with
-descriptions) and an actionability guardrail in a single zero-output-token
-prefill pass, falling back automatically to ``generate_content`` Structured Outputs
-on Vertex AI, custom ``.github/commands/gemini-triage.toml`` overrides, >990 labels,
->262,144 estimated tokens, or API/safety errors.
+By default on the Gemini Developer API (``v1beta``) and on Gemini Platform multi-region
+endpoints (``global``, ``us``, ``eu`` via ``v1beta1``), uses the Gemini Decisions API
+(``gemini-decision-2``) to score every repository label (with descriptions) and an
+actionability guardrail in a single zero-output-token prefill pass, falling back
+automatically to ``generate_content`` Structured Outputs on unsupported single-region
+Gemini Platform locations, custom ``.github/commands/gemini-triage.toml`` overrides,
+>990 labels, >262,144 estimated tokens, or API/safety errors.
 
 Outputs and logs (including errors, per-label probabilities, and cost/latency
 telemetry) are printed to stderr and stdout, which are viewable in the GitHub
@@ -29,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from gemini_review import (
     DECISIONS_INPUT_TOKEN_LIMIT,
+    DECISIONS_MODEL,
     MAX_TRIAGE_DECISIONS_LABELS,
     build_decision_input_blocks,
     build_thinking_config,
@@ -48,6 +50,7 @@ from gemini_review import (
     get_triage_engine,
     get_triage_media_resolution,
     get_triage_threshold,
+    is_decisions_supported_on_vertexai,
     is_media_resolution_error,
     is_thinking_config_error,
     parse_excluded_authors,
@@ -238,8 +241,9 @@ def evaluate_triage_decisions(
     multimodal_parts: list[Any] | None = None,
     threshold: float = 0.70,
     image_resolution: str = "medium",
+    use_vertexai: bool = False,
 ) -> tuple[list[str], dict[str, Any]] | None:
-    """Classify an issue via ``gemini-decision-1``, returning ``None`` to trigger fallback."""
+    """Classify an issue via ``gemini-decision-2``, returning ``None`` to trigger fallback."""
     if not label_metadata:
         return None
 
@@ -269,7 +273,12 @@ def evaluate_triage_decisions(
         return None
 
     try:
-        result = call_decisions(client, input_blocks=input_blocks, questions=questions)
+        result = call_decisions(
+            client,
+            input_blocks=input_blocks,
+            questions=questions,
+            use_vertexai=use_vertexai,
+        )
     except Exception as err:
         print(
             f"Warning: Decisions API issue triage failed ({err}). Falling back to generate_content...",
@@ -571,10 +580,10 @@ def main():
     should_try_decisions = False
     if triage_engine == "generate_content":
         print("Issue triage engine set to 'generate_content'. Skipping Decisions API.", file=sys.stderr)
-    elif use_vertexai:
+    elif use_vertexai and not is_decisions_supported_on_vertexai(location):
         print(
-            "Warning: Decisions API is currently Gemini Developer API (v1beta) only; "
-            "falling back to generate_content on Vertex AI.",
+            f"Warning: Decisions API ({DECISIONS_MODEL}) on Gemini Platform supports multi-region locations "
+            f"(global, us, eu) only; falling back to generate_content for location '{location}'.",
             file=sys.stderr,
         )
     elif triage_engine == "auto" and has_custom_triage_toml():
@@ -587,7 +596,7 @@ def main():
         should_try_decisions = True
 
     if should_try_decisions:
-        print("Running issue triage classification via Decisions API (gemini-decision-1)...", file=sys.stderr)
+        print(f"Running issue triage classification via Decisions API ({DECISIONS_MODEL})...", file=sys.stderr)
         decisions_outcome = evaluate_triage_decisions(
             client,
             issue_title=issue_title,
@@ -597,6 +606,7 @@ def main():
             multimodal_parts=multimodal_parts,
             threshold=triage_threshold,
             image_resolution=triage_resolution,
+            use_vertexai=use_vertexai,
         )
         if decisions_outcome is not None:
             selected_labels, summary = decisions_outcome

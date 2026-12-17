@@ -344,14 +344,21 @@ def test_triage_vertex_client_preserves_default_api_version(mocker, monkeypatch,
     mocker.patch("gemini_issue_triage.build_triage_multimodal_parts", return_value=[])
 
     mock_client_cls = mocker.patch("gemini_issue_triage.genai.Client")
-    mock_client_cls.return_value.models.generate_content.return_value = mocker.Mock(
-        text=json.dumps({"selected_labels": ["bug"], "reasoning": "Vertex ok."})
+    mock_client_cls.return_value.decisions.create.return_value = mocker.Mock(
+        prompt_feedback=None,
+        usage=mocker.Mock(total_input_tokens=400, total_tokens=400),
+        answers={
+            "is_actionable_issue": mocker.Mock(noul=1.0, confidence=1.0, type="noul"),
+            "label_0": mocker.Mock(noul=0.95, confidence=0.95, type="noul"),
+        },
     )
     mocker.patch("gemini_issue_triage.apply_labels")
 
     gemini_issue_triage.main()
 
-    mock_client_cls.return_value.decisions.create.assert_not_called()
+    mock_client_cls.return_value.decisions.create.assert_called_once()
+    assert mock_client_cls.return_value.decisions.create.call_args.kwargs["model"] == "gemini-decision-2"
+    assert "api_version" not in mock_client_cls.return_value.decisions.create.call_args.kwargs
     call_kwargs = mock_client_cls.call_args.kwargs
     assert call_kwargs["vertexai"] is True
     assert call_kwargs["http_options"].timeout == 300000
@@ -385,14 +392,21 @@ def test_triage_enterprise_env_var_uses_vertex_branch(mocker, monkeypatch, tmp_p
     mocker.patch("gemini_issue_triage.build_triage_multimodal_parts", return_value=[])
 
     mock_client_cls = mocker.patch("gemini_issue_triage.genai.Client")
-    mock_client_cls.return_value.models.generate_content.return_value = mocker.Mock(
-        text=json.dumps({"selected_labels": ["bug"], "reasoning": "Enterprise ok."})
+    mock_client_cls.return_value.decisions.create.return_value = mocker.Mock(
+        prompt_feedback=None,
+        usage=mocker.Mock(total_input_tokens=400, total_tokens=400),
+        answers={
+            "is_actionable_issue": mocker.Mock(noul=1.0, confidence=1.0, type="noul"),
+            "label_0": mocker.Mock(noul=0.92, confidence=0.92, type="noul"),
+        },
     )
     mocker.patch("gemini_issue_triage.apply_labels")
 
     gemini_issue_triage.main()
 
-    mock_client_cls.return_value.decisions.create.assert_not_called()
+    mock_client_cls.return_value.decisions.create.assert_called_once()
+    assert mock_client_cls.return_value.decisions.create.call_args.kwargs["model"] == "gemini-decision-2"
+    assert "api_version" not in mock_client_cls.return_value.decisions.create.call_args.kwargs
     call_kwargs = mock_client_cls.call_args.kwargs
     assert call_kwargs["vertexai"] is True
     assert call_kwargs["http_options"].timeout == 300000
@@ -658,7 +672,7 @@ def test_triage_decisions_happy_path_multilabel_and_screenshots(mocker, monkeypa
 
     mock_client.decisions.create.assert_called_once()
     call_kwargs = mock_client.decisions.create.call_args.kwargs
-    assert call_kwargs["model"] == "gemini-decision-1"
+    assert call_kwargs["model"] == "gemini-decision-2"
     assert call_kwargs["api_version"] == "v1beta"
     sent_input = call_kwargs["input"]
     assert isinstance(sent_input, list) and len(sent_input) == 2
@@ -701,7 +715,7 @@ def test_triage_decisions_happy_path_multilabel_and_screenshots(mocker, monkeypa
         timeout=60,
     )
     err = capsys.readouterr().err
-    assert "gemini-decision-1" in err
+    assert "gemini-decision-2" in err
     assert "P(yes)=0.91" in err
     assert "conf=0.91" in err
     assert "1,200" in err
@@ -1013,7 +1027,7 @@ def test_triage_decisions_dry_run_output(mocker, monkeypatch, capsys):
             "label_0": mocker.Mock(noul=0.88, confidence=0.88, type="noul"),
             "label_1": mocker.Mock(noul=0.22, confidence=0.78, type="noul"),
             "label_2": mocker.Mock(noul=0.75, confidence=0.75, type="noul"),
-            "label_3": mocker.Mock(noul=0.05, confidence=0.95, type="noul"),
+            "label_3": mocker.Mock(noul=0.0, confidence=1.0, type="noul"),
             "label_4": mocker.Mock(noul=0.10, confidence=0.90, type="noul"),
             "label_5": mocker.Mock(noul=0.08, confidence=0.92, type="noul"),
         },
@@ -1026,7 +1040,7 @@ def test_triage_decisions_dry_run_output(mocker, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "DRY RUN TRIAGE RESULTS" in captured.err
     assert "Chosen Labels: ['bug', 'enhancement']" in captured.out
-    assert "Engine: decisions (gemini-decision-1)" in captured.out
+    assert "Engine: decisions (gemini-decision-2)" in captured.out
     assert "bug" in captured.out and "0.88" in captured.out
 
 
@@ -1199,10 +1213,11 @@ def test_triage_decisions_boundaries_and_explicit_vertex_fallback(mocker, monkey
         timeout=60,
     )
 
-    # Explicit triage_engine='decisions' on Vertex AI still falls back to generate_content
+    # Explicit triage_engine='decisions' on an unsupported single-region Gemini Platform location falls back
     monkeypatch.setenv("GEMINI_TRIAGE_ENGINE", "decisions")
     monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj")
+    monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
     mocker.patch("gemini_issue_triage.get_available_label_metadata", return_value=[{"name": "bug", "description": ""}])
     mocker.patch("gemini_issue_triage.build_triage_multimodal_parts", return_value=[])
     mock_client.decisions.create.reset_mock()
