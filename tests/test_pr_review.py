@@ -3105,7 +3105,7 @@ def test_main_preflight_router_disabled_does_not_call_router(mocker):
 
 
 def test_main_vertexai_bypasses_skill_scan_and_preflight_router_cleanly(mocker):
-    """Under Vertex AI + thinking_level='auto', main() skips skill discovery/router and sets thinking_config=None."""
+    """Under single-region Gemini Platform + thinking_level='auto', main() skips skill discovery/router cleanly."""
     from gemini_pr_review import main
 
     mock_client, _ = _setup_dry_run_main(
@@ -3114,6 +3114,7 @@ def test_main_vertexai_bypasses_skill_scan_and_preflight_router_cleanly(mocker):
             "GEMINI_MODEL": "gemini-4-hydrogen",
             "GOOGLE_GENAI_USE_VERTEXAI": "true",
             "GOOGLE_CLOUD_PROJECT": "test-proj",
+            "GOOGLE_CLOUD_LOCATION": "us-central1",
             "GEMINI_THINKING_LEVEL": "auto",
             "GEMINI_ENABLE_PREFLIGHT_ROUTER": "true",
         },
@@ -3128,6 +3129,50 @@ def test_main_vertexai_bypasses_skill_scan_and_preflight_router_cleanly(mocker):
     mock_router.assert_not_called()
     gen_cfg = mock_client.models.generate_content.call_args.kwargs["config"]
     assert gen_cfg.thinking_config is None
+
+
+def test_main_vertexai_multiregion_runs_preflight_router(mocker):
+    """Under supported Gemini Platform multi-region locations (global/us/eu), main() invokes the pre-flight router."""
+    from gemini_pr_review import main
+    from gemini_review.preflight import PreflightRoutingResult
+
+    _setup_dry_run_main(
+        mocker,
+        {
+            "GEMINI_MODEL": "gemini-4-hydrogen",
+            "GOOGLE_GENAI_USE_VERTEXAI": "true",
+            "GOOGLE_CLOUD_PROJECT": "test-proj",
+            "GOOGLE_CLOUD_LOCATION": "eu",
+            "GEMINI_THINKING_LEVEL": "auto",
+            "GEMINI_ENABLE_PREFLIGHT_ROUTER": "true",
+        },
+        clear_env=True,
+    )
+    mocker.patch("gemini_review.discover_available_skills", return_value=[])
+    mock_router = mocker.patch(
+        "gemini_review.run_preflight_router",
+        return_value=PreflightRoutingResult(
+            complexity="standard",
+            complexity_confidence=0.9,
+            risk_flags={},
+            triggered_risk_flags=[],
+            upward_fallback_applied=False,
+            thinking_level="medium",
+            include_dev_knowledge=True,
+            dev_docs_probability=0.8,
+            matched_skills=[],
+            input_tokens=300,
+            total_tokens=300,
+            cost_usd=0.00003,
+            elapsed_ms=110.0,
+        ),
+    )
+
+    main()
+
+    mock_router.assert_called_once()
+    assert mock_router.call_args.kwargs["use_vertexai"] is True
+    assert mock_router.call_args.kwargs["vertex_location"] == "eu"
 
 
 def test_select_dynamic_context_files_auto_thinking_defaults_to_low(mocker):

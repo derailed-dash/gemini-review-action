@@ -261,6 +261,22 @@ class TestGemini4Carbon:
         assert cost.total == pytest.approx(20.00)
 
 
+class TestGeminiDecision2:
+    """Decision 2 bills $0.10/1M input tokens, $0.00 output tokens, and does not support caching."""
+
+    def test_a_usage_record_is_priced_correctly(self):
+        cost = estimate_cost(usage(fresh=1_000_000, output=500), "gemini-decision-2", today=date(2026, 12, 17))
+        assert cost.rate is not None, "an unpriced model reports tokens and no cost"
+        assert cost.uncached_input == pytest.approx(0.10)
+        assert cost.output == pytest.approx(0.0)
+        assert cost.total == pytest.approx(0.10)
+        assert any("context caching not supported" in c.lower() for c in cost.caveats)
+
+    def test_cached_multiplier_is_full_price_if_ever_passed(self):
+        cost = estimate_cost(usage(cached=1_000_000), "gemini-decision-2", today=date(2026, 12, 17))
+        assert cost.cached_input == pytest.approx(0.10)
+
+
 class TestGeminiDecision1:
     """Decision 1 bills $0.10/1M input tokens, $0.00 output tokens, and does not support caching."""
 
@@ -391,7 +407,7 @@ class TestServiceTierAndVertexRegionalPricing:
 
 
 class TestPreflightRouterPricing:
-    """Verify pre-flight router usage on gemini-decision-1 is billed flat alongside main review cost."""
+    """Verify pre-flight router usage on gemini-decision-2 is billed flat alongside main review cost."""
 
     def test_preflight_router_cost_billed_flat_and_included_in_total(self):
         base = estimate_cost(usage(fresh=100_000, output=1_000), "gemini-4-hydrogen", today=date(2026, 11, 27))
@@ -405,9 +421,9 @@ class TestPreflightRouterPricing:
             "gemini-4-hydrogen",
             today=date(2026, 11, 27),
         )
-        expected_router = 5_000 / 1e6 * RATES["gemini-decision-1"].input
+        expected_router = 5_000 / 1e6 * RATES["gemini-decision-2"].input
         assert with_router.preflight_router == pytest.approx(expected_router)
-        # Main review cost gets Flex * Vertex regional; router stays at exact gemini-decision-1 rate
+        # Main review cost gets Flex * Vertex regional; router stays at exact gemini-decision-2 rate
         base_scaled = estimate_cost(
             {**usage(fresh=100_000, output=1_000), "service_tier": "flex", "vertex_location": "eu"},
             "gemini-4-hydrogen",

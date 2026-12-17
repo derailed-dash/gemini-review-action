@@ -262,10 +262,10 @@ def main():
     has_dev_knowledge = dev_knowledge_available
 
     if gr.get_enable_preflight_router(config):
-        if use_vertexai:
+        if use_vertexai and not gr.is_decisions_supported_on_vertexai(location):
             print(
-                "Pre-flight router: skipped on Vertex AI / Enterprise "
-                "(gemini-decision-1 requires Gemini Developer API).",
+                f"Pre-flight router: skipped on Gemini Platform location '{location}' "
+                f"({gr.DECISIONS_MODEL} supports global, us, eu multi-region endpoints).",
                 file=sys.stderr,
             )
         else:
@@ -279,6 +279,7 @@ def main():
                 include_dev_knowledge=dev_knowledge_available,
                 threshold=preflight_threshold,
                 use_vertexai=use_vertexai,
+                vertex_location=location if use_vertexai else None,
             )
         if preflight_result is not None:
             if not preflight_result.include_dev_knowledge:

@@ -18,6 +18,7 @@ from gemini_review.decisions import (
     call_decisions,
     estimate_decision_tokens,
     extract_decision_usage,
+    is_decisions_supported_on_vertexai,
 )
 
 
@@ -233,3 +234,38 @@ def test_call_decisions_validates_inputs_questions_and_empty_answers(mocker) -> 
                 input_blocks="hi",
                 questions={"q1": {"type": "noul", "instructions": "x"}},
             )
+
+
+def test_is_decisions_supported_on_vertexai_and_enterprise_api_version(mocker) -> None:
+    assert DECISIONS_MODEL == "gemini-decision-2"
+    for supported in ("global", "GLOBAL", "us", " US ", "eu", "EU"):
+        assert is_decisions_supported_on_vertexai(supported) is True
+    for unsupported in ("us-central1", "europe-west1", "asia-northeast1", "", "   ", None):
+        assert is_decisions_supported_on_vertexai(unsupported) is False
+
+    mock_client = mocker.Mock()
+    mock_client.decisions.create.return_value = mocker.Mock(
+        answers={"q1": mocker.Mock(noul=1.0, confidence=1.0, type="noul")},
+        prompt_feedback=None,
+        usage=mocker.Mock(total_input_tokens=200, total_tokens=200),
+    )
+
+    result = call_decisions(
+        mock_client,
+        input_blocks=[{"type": "text", "text": "Vertex multi-region check"}],
+        questions={"q1": {"type": "noul", "instructions": "Pass?"}},
+        use_vertexai=True,
+    )
+    assert result.model == "gemini-decision-2"
+    # On Gemini Platform, api_version must be omitted so the SDK preserves
+    # its 'v1beta1/projects/{project}/locations/{location}' path prefix.
+    assert "api_version" not in mock_client.decisions.create.call_args.kwargs
+
+    call_decisions(
+        mock_client,
+        input_blocks="Override check",
+        questions={"q1": {"type": "noul", "instructions": "Pass?"}},
+        api_version="v1",
+        use_vertexai=True,
+    )
+    assert mock_client.decisions.create.call_args.kwargs["api_version"] == "v1"

@@ -415,16 +415,17 @@ def test_run_preflight_router_bypasses_and_handles_failures(mocker, capsys) -> N
     assert run_preflight_router(mock_client, text_files=[], image_files=[], use_vertexai=False) is None
     mock_client.decisions.create.assert_not_called()
 
-    # 1. Vertex AI bypass -> zero API calls
+    # 1. Unsupported single-region Gemini Platform location bypass -> zero API calls
     res_vertex = run_preflight_router(
         mock_client,
         text_files=_sample_files()[0],
         skills=[],
         use_vertexai=True,
+        vertex_location="us-central1",
     )
     assert res_vertex is None
     mock_client.decisions.create.assert_not_called()
-    assert "Vertex AI" in capsys.readouterr().err
+    assert "us-central1" in capsys.readouterr().err
 
     # 2. > MAX_DECISIONS_QUESTIONS guard
     many_skills = [{"id": f"s{i}", "name": f"s{i}", "description": "desc"} for i in range(MAX_DECISIONS_QUESTIONS)]
@@ -509,3 +510,41 @@ def test_run_preflight_router_dedupes_skills_honours_zero_max_skills_and_dev_doc
     assert res_zero is not None
     assert res_zero.matched_skills == []
     assert res_zero.include_dev_knowledge is False
+
+
+def test_run_preflight_router_supports_vertexai_multiregion_and_full_noul_bounds(mocker) -> None:
+    """Verify gemini-decision-2 runs on global/us/eu (v1beta1) and handles full [0.0, 1.0] noul scores."""
+    mock_client = mocker.Mock()
+    mock_client.decisions.create.return_value = mocker.Mock(
+        answers={
+            PR_COMPLEXITY_QUESTION_ID: _choice_answer(
+                "trivial", 1.0, {"trivial": 1.0, "standard": 0.0, "complex": 0.0}
+            ),
+            RISK_QUESTION_IDS[0]: _noul_answer(0.0),
+            RISK_QUESTION_IDS[1]: _noul_answer(0.0),
+            RISK_QUESTION_IDS[2]: _noul_answer(0.0),
+            DEV_DOCS_QUESTION_ID: _noul_answer(0.0, confidence=1.0),
+            f"{SKILL_QUESTION_PREFIX}0": _noul_answer(1.0),
+        },
+        prompt_feedback=None,
+        usage=mocker.Mock(total_input_tokens=300, total_tokens=300),
+    )
+
+    result = run_preflight_router(
+        mock_client,
+        text_files=_sample_files()[0],
+        skills=[{"id": "docs/SKILL.md", "name": "docs-style", "description": "Docs"}],
+        include_dev_knowledge=True,
+        threshold=0.75,
+        use_vertexai=True,
+        vertex_location="eu",
+    )
+    assert result is not None
+    assert result.thinking_level == "low"
+    assert result.include_dev_knowledge is False
+    assert result.dev_docs_probability == 0.0
+    assert [s.name for s in result.matched_skills] == ["docs-style"]
+    assert result.matched_skills[0].probability == 1.0
+    call_kwargs = mock_client.decisions.create.call_args.kwargs
+    assert call_kwargs["model"] == DECISIONS_MODEL
+    assert "api_version" not in call_kwargs

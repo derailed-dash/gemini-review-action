@@ -1,11 +1,12 @@
 """Shared Gemini Decisions API helper for calibrated prefill classification.
 
-This module wraps ``client.decisions.create`` (``gemini-decision-1`` on ``v1beta``)
-for fast, zero-output-token multi-question scoring over shared text and image inputs.
-It enforces safe multimodal resolution floors (``medium`` or ``high``, never ``low``),
-pre-flight token ceiling estimates (262,144 tokens), safety-block checks, and
-cost/latency telemetry so both issue triage (Wave 1) and PR routing (Wave 2) can
-share one well-tested implementation.
+This module wraps ``client.decisions.create`` (``gemini-decision-2`` on ``v1beta`` for
+the Gemini Developer API, or ``v1beta1`` on Gemini Platform multi-region endpoints
+``global``, ``us``, and ``eu``) for fast, zero-output-token multi-question scoring over
+shared text and image inputs. It enforces safe multimodal resolution floors
+(``medium`` or ``high``, never ``low``), pre-flight token ceiling estimates (262,144
+tokens), safety-block checks, and cost/latency telemetry so both issue triage (Wave 1)
+and PR routing (Wave 2) can share one well-tested implementation.
 """
 
 from __future__ import annotations
@@ -20,8 +21,9 @@ from typing import Any
 
 from gemini_review.pricing import estimate_cost
 
-DECISIONS_MODEL = "gemini-decision-1"
+DECISIONS_MODEL = "gemini-decision-2"
 DECISIONS_API_VERSION = "v1beta"
+DECISIONS_ENTERPRISE_SUPPORTED_LOCATIONS = frozenset({"global", "us", "eu"})
 MAX_DECISIONS_QUESTIONS = 1000
 MAX_TRIAGE_DECISIONS_LABELS = 990
 DECISIONS_INPUT_TOKEN_LIMIT = 262_144
@@ -215,13 +217,25 @@ def _extract_block_reason(response: Any) -> tuple[str | None, str | None]:
     return reason_str, msg_str
 
 
+def is_decisions_supported_on_vertexai(location: str | None) -> bool:
+    """Return True if a Gemini Platform (Vertex AI) location supports ``gemini-decision-2``.
+
+    ``gemini-decision-2`` Preview on Gemini Platform is available only on the ``global``,
+    ``us``, and ``eu`` multi-region endpoints; single-region locations (e.g. ``us-central1``)
+    are unsupported and must fall back cleanly.
+    """
+    cleaned = (location or "").strip().lower()
+    return cleaned in DECISIONS_ENTERPRISE_SUPPORTED_LOCATIONS
+
+
 def call_decisions(
     client: Any,
     *,
     input_blocks: list[dict[str, Any]] | str,
     questions: dict[str, dict[str, Any]],
     model: str = DECISIONS_MODEL,
-    api_version: str = DECISIONS_API_VERSION,
+    api_version: str | None = None,
+    use_vertexai: bool = False,
 ) -> DecisionsResult:
     """Execute ``client.decisions.create`` and return calibrated answers with telemetry."""
     if not input_blocks or (isinstance(input_blocks, str) and not input_blocks.strip()):
@@ -233,13 +247,20 @@ def call_decisions(
             f"Decisions API supports at most {MAX_DECISIONS_QUESTIONS:,} questions per call (got {len(questions):,})."
         )
 
-    started = time.perf_counter()
-    response = client.decisions.create(
-        model=model,
-        api_version=api_version,
-        input=input_blocks,
-        questions=questions,
+    effective_api_version = (
+        api_version if api_version is not None else (None if use_vertexai else DECISIONS_API_VERSION)
     )
+
+    create_kwargs: dict[str, Any] = {
+        "model": model,
+        "input": input_blocks,
+        "questions": questions,
+    }
+    if effective_api_version is not None:
+        create_kwargs["api_version"] = effective_api_version
+
+    started = time.perf_counter()
+    response = client.decisions.create(**create_kwargs)
     elapsed_ms = (time.perf_counter() - started) * 1000.0
 
     block_reason, block_msg = _extract_block_reason(response)
