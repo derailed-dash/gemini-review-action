@@ -390,3 +390,19 @@ class TestConfigAndModelResolution:
             )
             assert match is not None, f"Missing default for {key} in action.yml"
             assert match.group(1).strip() == expected_default
+
+    def test_setup_uv_cache_dependency_glob_targets_action_uv_lock(self):
+        """Verify action.yml pins setup-uv cache-dependency-glob to the action's own uv.lock (#90)."""
+        import re
+        from pathlib import Path
+
+        action_yml = (Path(__file__).resolve().parent.parent / "action.yml").read_text(encoding="utf-8")
+        match = re.search(
+            r"- name: Install uv\s*\n(?:[ \t]+#[^\n]*\n)*[ \t]+uses: astral-sh/setup-uv@[^\n]+\n"
+            r"[ \t]+with:\s*\n[ \t]+cache-dependency-glob:\s*\$\{\{\s*github\.action_path\s*\}\}/uv\.lock\s*$",
+            action_yml,
+            re.MULTILINE,
+        )
+        assert match is not None, (
+            "action.yml 'Install uv' step must set cache-dependency-glob: ${{ github.action_path }}/uv.lock"
+        )

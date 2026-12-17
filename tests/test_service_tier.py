@@ -62,6 +62,48 @@ class TestCreateGenaiClientServiceTier:
         assert mock_factory.call_args.kwargs["http_options"].timeout == 300_000
         assert "Vertex AI" in capsys.readouterr().err
 
+    def test_standard_clients_configure_http_retry_options(self, mocker):
+        from google.genai import _api_client
+
+        from gemini_review.utils import create_genai_client
+
+        mock_factory = mocker.Mock(return_value="client")
+        retry_args_fn = getattr(_api_client, "retry_args", None)
+
+        # Gemini Platform (Vertex AI) standard client
+        create_genai_client(
+            model_name="gemini-4-hydrogen",
+            timeout=60,
+            project="proj",
+            location="global",
+            use_vertexai=True,
+            service_tier="standard",
+            client_cls=mock_factory,
+        )
+        vertex_http_opts = mock_factory.call_args.kwargs["http_options"]
+        assert isinstance(vertex_http_opts.retry_options, types.HttpRetryOptions)
+        assert vertex_http_opts.retry_options.attempts in (None, 5)
+        if callable(retry_args_fn):
+            vertex_retry = retry_args_fn(vertex_http_opts.retry_options)
+            assert vertex_retry["stop"].max_attempt_number > 1
+
+        # Google AI Studio standard client
+        create_genai_client(
+            model_name="gemini-4-hydrogen",
+            timeout=60,
+            api_key="test-key",
+            use_vertexai=False,
+            service_tier="standard",
+            client_cls=mock_factory,
+        )
+        studio_http_opts = mock_factory.call_args.kwargs["http_options"]
+        assert isinstance(studio_http_opts.retry_options, types.HttpRetryOptions)
+        assert studio_http_opts.retry_options.attempts in (None, 5)
+        assert studio_http_opts.api_version == "v1beta"
+        if callable(retry_args_fn):
+            studio_retry = retry_args_fn(studio_http_opts.retry_options)
+            assert studio_retry["stop"].max_attempt_number > 1
+
 
 class TestFlexCapacityRetryAndFallback:
     def test_is_flex_capacity_error_classification(self):
@@ -140,6 +182,64 @@ class TestFlexCapacityRetryAndFallback:
         assert cfg.service_tier is None
         assert state == {"effective_service_tier": "standard", "flex_fallback": True}
         assert "falling back to Standard tier" in capsys.readouterr().err
+
+    def test_flex_suppresses_stacked_sdk_retries_and_restores_for_standard_fallback(self):
+        from gemini_review.utils import generate_content_with_stream_fallback
+
+        std_resp = SimpleNamespace(text='{"summary": "Standard OK"}')
+        seen_retry_attempts: list[int | None] = []
+
+        def _fake_gen(*, model, contents, config):
+            http_opts = getattr(config, "http_options", None)
+            retry_opts = getattr(http_opts, "retry_options", None) if http_opts is not None else None
+            seen_retry_attempts.append(getattr(retry_opts, "attempts", None) if retry_opts is not None else None)
+            if config.service_tier == types.ServiceTier.FLEX:
+                raise _FakeAPIError("503 UNAVAILABLE", code=503)
+            return std_resp
+
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = _fake_gen
+        cfg = types.GenerateContentConfig(service_tier=types.ServiceTier.FLEX)
+
+        resp = generate_content_with_stream_fallback(
+            mock_client,
+            model="gemini-4-hydrogen",
+            contents="prompt",
+            config=cfg,
+            service_tier_fallback=True,
+            retry_delays=(0.0, 0.0),
+        )
+        assert resp is std_resp
+        # Each Flex attempt suppresses SDK retries (attempts=1); Standard fallback restores None (inherits client retry)
+        assert seen_retry_attempts == [1, 1, 1, None]
+        assert cfg.http_options is None
+
+    def test_flex_restores_http_options_after_success(self):
+        from gemini_review.utils import generate_content_with_stream_fallback
+
+        ok_resp = SimpleNamespace(text='{"summary": "Flex OK"}')
+        seen_attempts: list[int | None] = []
+
+        def _fake_gen(*, model, contents, config):
+            http_opts = getattr(config, "http_options", None)
+            retry_opts = getattr(http_opts, "retry_options", None) if http_opts is not None else None
+            seen_attempts.append(getattr(retry_opts, "attempts", None) if retry_opts is not None else None)
+            return ok_resp
+
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = _fake_gen
+        cfg = types.GenerateContentConfig(service_tier=types.ServiceTier.FLEX)
+
+        resp = generate_content_with_stream_fallback(
+            mock_client,
+            model="gemini-4-hydrogen",
+            contents="prompt",
+            config=cfg,
+            retry_delays=(0.0,),
+        )
+        assert resp is ok_resp
+        assert seen_attempts == [1]
+        assert cfg.http_options is None
 
     def test_flex_raises_when_fallback_disabled_or_non_capacity_error(self):
         from gemini_review.utils import generate_content_with_stream_fallback

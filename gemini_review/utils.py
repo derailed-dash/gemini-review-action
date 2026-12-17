@@ -426,7 +426,10 @@ def create_genai_client(
     Vertex AI / Enterprise endpoints keep their native v1beta1 default. Explicit ``vertexai=False``
     prevents GOOGLE_GENAI_USE_ENTERPRISE from colliding with Developer API v1beta options.
     AI Studio Flex inference enforces a 600s minimum HTTP timeout floor to accommodate 1-15 min
-    tail latency, whereas Vertex AI warns and uses Standard tier (300s floor).
+    tail latency, whereas Vertex AI warns and uses Standard tier (300s floor). Both paths enable
+    ``types.HttpRetryOptions()`` (up to 5 attempts with truncated exponential backoff and jitter on
+    HTTP 408/429/5xx and transient transport errors) so a single transient 429/503 does not fail a
+    review job.
     """
     effective_vertexai = is_vertexai_enabled() if use_vertexai is None else use_vertexai
     req_tier = (service_tier or "standard").strip().lower()
@@ -441,18 +444,19 @@ def create_genai_client(
         else:
             min_timeout_seconds = 600
     timeout_ms = max(timeout, min_timeout_seconds) * 1000
+    retry_options = types.HttpRetryOptions()
     factory = client_cls or genai.Client
 
     if effective_vertexai:
         print(f"Initialising GenAI Client (Model: {model_name}) using Vertex AI authentication...", file=sys.stderr)
-        http_options = types.HttpOptions(timeout=timeout_ms)
+        http_options = types.HttpOptions(timeout=timeout_ms, retry_options=retry_options)
         client = factory(vertexai=True, project=project, location=location, http_options=http_options)
     else:
         print(
             f"Initialising GenAI Client (Model: {model_name}) using Google AI Studio API Key authentication...",
             file=sys.stderr,
         )
-        http_options = types.HttpOptions(timeout=timeout_ms, api_version="v1beta")
+        http_options = types.HttpOptions(timeout=timeout_ms, api_version="v1beta", retry_options=retry_options)
         client = factory(vertexai=False, api_key=api_key, http_options=http_options)
 
     return client, effective_vertexai
@@ -764,26 +768,43 @@ def generate_content_with_stream_fallback(
 
     total_attempts = 1 + len(retry_delays)
     last_err: Exception | None = None
-    for attempt in range(total_attempts):
+    # Suppress client-level SDK retries during bounded Flex attempts so Flex does not stack
+    # 5 SDK retries x 3 Flex attempts before falling back to Standard tier.
+    overrode_http_options = False
+    if getattr(config, "http_options", None) is None:
         try:
-            response = _generate_once_with_stream_fallback(client, model=model, contents=contents, config=config)
-            if tier_state is not None:
-                tier_state["effective_service_tier"] = "flex"
-                tier_state.setdefault("flex_fallback", False)
-            return response
-        except Exception as err:
-            if not _is_flex_capacity_error(err):
-                raise
-            last_err = err
-            if attempt < len(retry_delays):
-                delay = retry_delays[attempt]
-                print(
-                    f"Warning: Flex tier capacity unavailable ({err}); retrying Flex "
-                    f"(attempt {attempt + 2}/{total_attempts}) in {delay:.0f}s...",
-                    file=sys.stderr,
-                )
-                if delay > 0:
-                    time.sleep(delay)
+            config.http_options = types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1))
+            overrode_http_options = True
+        except (AttributeError, TypeError):
+            pass
+
+    try:
+        for attempt in range(total_attempts):
+            try:
+                response = _generate_once_with_stream_fallback(client, model=model, contents=contents, config=config)
+                if tier_state is not None:
+                    tier_state["effective_service_tier"] = "flex"
+                    tier_state.setdefault("flex_fallback", False)
+                return response
+            except Exception as err:
+                if not _is_flex_capacity_error(err):
+                    raise
+                last_err = err
+                if attempt < len(retry_delays):
+                    delay = retry_delays[attempt]
+                    print(
+                        f"Warning: Flex tier capacity unavailable ({err}); retrying Flex "
+                        f"(attempt {attempt + 2}/{total_attempts}) in {delay:.0f}s...",
+                        file=sys.stderr,
+                    )
+                    if delay > 0:
+                        time.sleep(delay)
+    finally:
+        if overrode_http_options:
+            try:
+                config.http_options = None
+            except (AttributeError, TypeError):
+                pass
 
     if not service_tier_fallback or last_err is None:
         if last_err is not None:
