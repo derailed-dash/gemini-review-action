@@ -192,6 +192,8 @@ runs:
     - name: Install uv
       # Pinned to the commit the v10.4.0 release tag points at (commit SHA, not tag object).
       uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        cache-dependency-glob: ${{ github.action_path }}/uv.lock
 
     - name: Run Script
       shell: bash
