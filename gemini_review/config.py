@@ -54,7 +54,7 @@ def load_config() -> dict:
         return {}
 
 
-def _normalise_model_id(model: str | None) -> str:
+def normalise_model_id(model: str | None) -> str:
     """Return a lowercased bare model identifier stripped of any models/ resource prefix."""
     if not model:
         return ""
@@ -63,7 +63,7 @@ def _normalise_model_id(model: str | None) -> str:
 
 def _is_gemini_3(model: str | None) -> bool:
     """Return True if the normalised model identifier targets the legacy Gemini 3.x family."""
-    return _normalise_model_id(model).startswith("gemini-3.")
+    return normalise_model_id(model).startswith("gemini-3.")
 
 
 def supports_explicit_context_cache(model: str | None) -> bool:
@@ -82,7 +82,7 @@ def _is_legacy_budget_model(model: str | None) -> bool:
 
 def _rejects_minimal_thinking(model: str | None) -> bool:
     """Return True for Gemini 4 models that reject thinking_level='minimal' with HTTP 400."""
-    return _normalise_model_id(model).startswith("gemini-4")
+    return normalise_model_id(model).startswith("gemini-4")
 
 
 def build_thinking_config(
@@ -107,7 +107,7 @@ def build_thinking_config(
         else:
             return None
 
-    has_modern_model = bool(_normalise_model_id(model)) and not _is_legacy_budget_model(model)
+    has_modern_model = bool(normalise_model_id(model)) and not _is_legacy_budget_model(model)
     rejects_minimal = _rejects_minimal_thinking(model)
 
     # Check if value is a numeric token budget

@@ -1106,7 +1106,7 @@ For a typical repository with **0.5 MB (~500 KB)** of tracked text files running
 Rates for **`gemini-helium`** (default — same standard pricing as `gemini-4-hydrogen` with >40% fewer output tokens), which the action applies automatically and prints in the review:
 * **Input**: **$1.50** per 1,000,000 tokens (uncached)
 * **Output**: **$7.50** per 1,000,000 tokens (includes response candidates and reasoning tokens)
-* **Cached input**: **0.05x** the input rate (**$0.075** per 1,000,000 tokens — **95% discount** via Gemini 4 Durable Implicit Caching on **Vertex AI `global` via WIF/ADC**, or `'eu'`/`'us'` with a 10% regional SKU uplift)
+* **Cached input**: **0.05x** the input rate (**$0.075** per 1,000,000 tokens — **95% discount** via Durable Implicit Caching on **Vertex AI `global` via WIF/ADC**, or `'us'` with a 10% regional SKU uplift; `'eu'` residency requires `gemini-4-hydrogen`)
 
 Other supported models in the built-in rate table:
 * **`gemini-4-carbon`**: **$2.00 / $10.00** per 1M input / output through **2026-11-30** (Google pays the Vertex AI promo as a 50% credit back, excluding Cyber Permissive), then **$4.00 / $20.00**. Cached input is `0.05x` the input rate. Rates are for the global endpoint; regional endpoints are 10% higher.
@@ -1120,7 +1120,7 @@ Other supported models in the built-in rate table:
 * **Output Cost**: 1,500 x ($7.50 / 1,000,000) = **$0.011**
 * **Total Estimated Cost (uncached)**: **~$0.22 per PR review**
 
-Because Gemini 4 isolates the static `base_sha` repository context and baseline images in Turn 0 ahead of the mutable PR diff in Turn 2, repeated commits, `/gemini-review` reruns, and concurrent PRs on **Vertex AI (`global`, or `'eu'`/`'us'` with `+10%` regional uplift)** benefit from **~95% cached hits at a 95% discount** (`$0.075` / 1M base rate) — bringing typical cached runs down to **$0.01–$0.05** per review. By contrast, Google AI Studio (`GEMINI_API_KEY`) runs typically pay uncached input rates across sporadic CI triggers and save cost via `context_mode: 'sparse'`, `max_diff_full_file_bytes`, or opt-in `service_tier: 'flex'`.
+Because Gemini Helium and Gemini 4 isolate the static `base_sha` repository context and baseline images in Turn 0 ahead of the mutable PR diff in Turn 2, repeated commits, `/gemini-review` reruns, and concurrent PRs on **Vertex AI (`global` recommended, or `'us'` for Helium / `'eu'` for `gemini-4-*` with `+10%` regional uplift)** benefit from **~95% cached hits at a 95% discount** (`$0.075` / 1M base rate) — bringing typical cached runs down to **$0.01–$0.05** per review. By contrast, Google AI Studio (`GEMINI_API_KEY`) runs typically pay uncached input rates across sporadic CI triggers and save cost via `context_mode: 'sparse'`, `max_diff_full_file_bytes`, or opt-in `service_tier: 'flex'`.
 
 ### Billing labels (Vertex AI only)
 
