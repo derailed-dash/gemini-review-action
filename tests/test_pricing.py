@@ -149,6 +149,26 @@ class TestGemini38Flash:
         assert after.total == pytest.approx(1.50)
 
 
+class TestGeminiHelium:
+    """Helium has flat pricing ($1.50/$7.50) and 0.05x cached input (95% discount)."""
+
+    def test_a_usage_record_is_priced_correctly(self):
+        record = {**usage(fresh=100_000, cached=900_000, output=2_000), "thoughts_tokens": 3_000}
+        cost = estimate_cost(record, "gemini-helium", today=date(2026, 12, 18))
+        assert cost.rate is not None
+        assert cost.uncached_input == pytest.approx(0.15)
+        assert cost.cached_input == pytest.approx(0.0675)
+        assert cost.thinking == pytest.approx(0.0225)
+        assert cost.candidates_output == pytest.approx(0.015)
+        assert cost.output == pytest.approx(0.0375)
+        assert cost.total == pytest.approx(0.255)
+
+    def test_vertex_model_path_resolves(self):
+        vertex_id = "publishers/google/models/gemini-helium"
+        cost = estimate_cost(usage(output=1_000_000), vertex_id, today=date(2026, 12, 18))
+        assert cost.total == pytest.approx(7.50)
+
+
 class TestGemini4Hydrogen:
     """Hydrogen has flat pricing ($1.50/$7.50) and 0.05x cached input (95% discount)."""
 

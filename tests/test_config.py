@@ -9,9 +9,21 @@ from gemini_review.config import DEFAULT_MODEL, DEFAULT_TIMEOUT, get_default_mod
 
 
 class TestConfigAndModelResolution:
-    def test_default_model_is_gemini_4_hydrogen(self):
-        """Verify the repository default model is gemini-4-hydrogen."""
-        assert DEFAULT_MODEL == "gemini-4-hydrogen"
+    def test_default_model_is_gemini_helium(self):
+        """Verify the repository default model is gemini-helium."""
+        assert DEFAULT_MODEL == "gemini-helium"
+
+    def test_supports_explicit_context_cache_only_for_legacy_generations(self):
+        """Only legacy Gemini 3.x models use explicit CachedContent; Helium/4+/future use implicit caching."""
+        from gemini_review.config import supports_explicit_context_cache
+
+        assert supports_explicit_context_cache("gemini-3.8-flash") is True
+        assert supports_explicit_context_cache("models/gemini-3.6-flash") is True
+        assert supports_explicit_context_cache("gemini-helium") is False
+        assert supports_explicit_context_cache("publishers/google/models/gemini-helium") is False
+        assert supports_explicit_context_cache("gemini-4-hydrogen") is False
+        assert supports_explicit_context_cache("gemini-lithium") is False
+        assert supports_explicit_context_cache(None) is False
 
     def test_default_timeout_is_positive(self):
         """Verify the default timeout constant is set."""

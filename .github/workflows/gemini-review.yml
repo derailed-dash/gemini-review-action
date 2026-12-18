@@ -54,7 +54,7 @@ jobs:
           GOOGLE_CLOUD_LOCATION: 'global' # 'global' supports Durable Implicit Caching without +10% regional surcharge; use 'eu'/'us' for regional data residency
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          gemini_model: 'gemini-4-hydrogen'
+          gemini_model: 'gemini-helium'
           thinking_level: 'medium'
           language: 'English (UK)'
           persona: 'dazbo'  # Optional: straight (default), dazbo, palpatine, rick

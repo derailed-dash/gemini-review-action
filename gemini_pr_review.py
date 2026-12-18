@@ -528,12 +528,12 @@ def main():
     cache_ttl = f"{cache_ttl_seconds}s"
 
     cached_content_name = None
-    is_gemini_4 = gr._normalize_model_name(model_name).startswith("gemini-4")
+    uses_implicit_caching = not gr.supports_explicit_context_cache(model_name)
 
-    if enable_caching and is_gemini_4 and codebase_context:
+    if enable_caching and uses_implicit_caching and codebase_context:
         print(
             f"Skipping explicit context cache creation for '{model_name}' "
-            "(Gemini 4 uses automatic implicit prefix caching).",
+            "(model uses automatic implicit prefix caching).",
             file=sys.stderr,
         )
     elif enable_caching and hasattr(client, "caches") and codebase_context:

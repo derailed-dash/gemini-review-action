@@ -11,7 +11,7 @@ import tomllib
 from google.genai import types
 
 DEFAULT_TIMEOUT = 60
-DEFAULT_MODEL = "gemini-4-hydrogen"
+DEFAULT_MODEL = "gemini-helium"
 DEFAULT_MAX_CONTEXT_BYTES = 1500 * 1024
 VALID_CONTEXT_MODES = ("auto", "full", "sparse", "diff_only")
 VALID_ATTACH_MARKDOWN_IMAGES = ("all", "core", "diff", "none")
@@ -54,18 +54,39 @@ def load_config() -> dict:
         return {}
 
 
-def _is_gemini_4(model: str | None) -> bool:
-    """Return True if the normalised model identifier targets the Gemini 4 family."""
+def _normalise_model_id(model: str | None) -> str:
+    """Return a lowercased bare model identifier stripped of any models/ resource prefix."""
     if not model:
-        return False
-    return model.strip().lower().split("models/")[-1].startswith("gemini-4")
+        return ""
+    return model.strip().lower().split("models/")[-1]
+
+
+def supports_explicit_context_cache(model: str | None) -> bool:
+    """Return True only for legacy Gemini 3.x models that use explicit CachedContent.
+
+    Modern models (Gemini Helium, Gemini 4, and future named generations) use automatic
+    implicit prefix caching and do not support explicit client.caches.create().
+    """
+    norm = _normalise_model_id(model)
+    return norm.startswith("gemini-3.")
+
+
+def _is_legacy_budget_model(model: str | None) -> bool:
+    """Return True for legacy Gemini 3.x models that accept thinking_budget=0."""
+    norm = _normalise_model_id(model)
+    return norm.startswith("gemini-3.")
+
+
+def _rejects_minimal_thinking(model: str | None) -> bool:
+    """Return True for Gemini 4 models that reject thinking_level='minimal' with HTTP 400."""
+    return _normalise_model_id(model).startswith("gemini-4")
 
 
 def build_thinking_config(
     thinking_level: str | int | None = None,
     model: str | None = None,
 ) -> types.ThinkingConfig | None:
-    """Build a ThinkingConfig from a string level (e.g. 'low', 'medium', 'high', 'xhigh') or integer budget."""
+    """Build a ThinkingConfig from a level string ('minimal'..'xhigh') or integer token budget."""
     val = None
     if thinking_level is not None:
         if isinstance(thinking_level, str):
@@ -83,18 +104,21 @@ def build_thinking_config(
         else:
             return None
 
-    gemini_4 = _is_gemini_4(model)
+    has_modern_model = bool(_normalise_model_id(model)) and not _is_legacy_budget_model(model)
+    rejects_minimal = _rejects_minimal_thinking(model)
 
     # Check if value is a numeric token budget
     if val.isdigit() or (val.startswith("-") and val[1:].isdigit()):
         try:
             budget = int(val)
-            if budget == 0 and gemini_4:
+            if budget == 0 and has_modern_model:
+                fallback = "low" if rejects_minimal else "minimal"
+                fallback_enum = types.ThinkingLevel.LOW if rejects_minimal else types.ThinkingLevel.MINIMAL
                 print(
-                    f"Warning: thinking_level='{val}' is not supported by Gemini 4 model '{model}'; clamping to 'low'.",
+                    f"Warning: thinking_level='{val}' is not supported by model '{model}'; clamping to '{fallback}'.",
                     file=sys.stderr,
                 )
-                return types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+                return types.ThinkingConfig(thinking_level=fallback_enum)
             return types.ThinkingConfig(thinking_budget=budget)
         except ValueError:
             pass
@@ -102,17 +126,18 @@ def build_thinking_config(
     # Treat as thinking level string (e.g. 'minimal', 'low', 'medium', 'high', 'xhigh', 'off')
     level_str = val.lower()
     if level_str in ("off", "false", "disabled"):
-        if gemini_4:
+        if has_modern_model:
+            fallback = "low" if rejects_minimal else "minimal"
             print(
-                f"Warning: thinking_level='{val}' is not supported by Gemini 4 model '{model}'; clamping to 'low'.",
+                f"Warning: thinking_level='{val}' is not supported by model '{model}'; clamping to '{fallback}'.",
                 file=sys.stderr,
             )
-            level_str = "low"
+            level_str = fallback
         else:
             return types.ThinkingConfig(thinking_budget=0)
     if level_str in ("none", "default", "auto"):
         return None
-    if level_str == "minimal" and gemini_4:
+    if level_str == "minimal" and rejects_minimal:
         print(
             f"Warning: thinking_level='{val}' is not supported by Gemini 4 model '{model}'; clamping to 'low'.",
             file=sys.stderr,

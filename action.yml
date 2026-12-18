@@ -28,7 +28,7 @@ inputs:
   gemini_model:
     description: 'Gemini model to use'
     required: false
-    default: 'gemini-4-hydrogen'
+    default: 'gemini-helium'
   command:
     description: 'Command to run (review, triage)'
     required: false
@@ -87,7 +87,7 @@ inputs:
     required: false
     default: '.github/review-instruction-additions.md'
   thinking_level:
-    description: "Thinking / reasoning level for Gemini models (e.g. 'auto', 'low', 'medium', 'high', 'xhigh', 'none', or numeric budget on Gemini 3). Empty or 'auto' allows the pre-flight router to choose dynamically; explicit values override the router."
+    description: "Thinking / reasoning level for Gemini models (e.g. 'auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'none', or numeric budget on Gemini 3). Empty or 'auto' allows the pre-flight router to choose dynamically; explicit values override the router."
     required: false
     default: ''
   enable_preflight_router:

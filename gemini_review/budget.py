@@ -52,6 +52,7 @@ DEFAULT_MAX_DIFF_FULL_FILE_BYTES = 256 * 1024
 # back to the smallest known value rather than assuming the largest, so a new model id
 # fails safe (a trimmed review) instead of unsafe (a 400 and no review).
 MODEL_INPUT_TOKEN_LIMITS: dict[str, int] = {
+    "gemini-helium": 1_048_576,
     "gemini-4-carbon": 1_048_576,
     "gemini-4-neon": 1_048_576,
     "gemini-4-argon": 1_048_576,
