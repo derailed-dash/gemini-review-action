@@ -34,6 +34,8 @@ review can tell.
 import os
 import sys
 
+from .config import normalise_model_id
+
 # Per-file ceiling on ATTACHED FULL CONTENT. Diffs are never capped by this: the diff is
 # the thing under review, and diffs are small even for enormous files.
 #
@@ -52,6 +54,7 @@ DEFAULT_MAX_DIFF_FULL_FILE_BYTES = 256 * 1024
 # back to the smallest known value rather than assuming the largest, so a new model id
 # fails safe (a trimmed review) instead of unsafe (a 400 and no review).
 MODEL_INPUT_TOKEN_LIMITS: dict[str, int] = {
+    "gemini-helium": 1_048_576,
     "gemini-4-carbon": 1_048_576,
     "gemini-4-neon": 1_048_576,
     "gemini-4-argon": 1_048_576,
@@ -69,18 +72,9 @@ _FALLBACK_INPUT_TOKEN_LIMIT = 1_048_576
 DEFAULT_PROMPT_TOKEN_HEADROOM = 0.90
 
 
-def _normalise_model(model: str | None) -> str:
-    if not model:
-        return ""
-    name = model.strip().lower()
-    if "models/" in name:
-        name = name.split("models/")[-1]
-    return name
-
-
 def input_token_limit(model: str | None) -> int:
     """The input window for `model`, defaulting to the smallest known limit."""
-    return MODEL_INPUT_TOKEN_LIMITS.get(_normalise_model(model), _FALLBACK_INPUT_TOKEN_LIMIT)
+    return MODEL_INPUT_TOKEN_LIMITS.get(normalise_model_id(model), _FALLBACK_INPUT_TOKEN_LIMIT)
 
 
 def prompt_token_budget(model: str | None, config: dict | None = None) -> int:

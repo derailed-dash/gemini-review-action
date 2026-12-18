@@ -16,6 +16,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 # Re-export diff & patch parsing utilities
+from gemini_review.config import normalise_model_id as _normalize_model_name
 from gemini_review.diff import (
     _auto_align_suggestion_indentation,
     _auto_correct_suggestion_range,
@@ -145,16 +146,6 @@ def _get_pr_review_func(name: str, fallback: Any) -> Any:
             if val is not fallback:
                 return val
     return fallback
-
-
-def _normalize_model_name(model: str | None) -> str:
-    """Normalise model string by stripping leading 'models/' or publisher prefixes and converting to lowercase."""
-    if not model:
-        return ""
-    name = model.strip().lower()
-    if "models/" in name:
-        name = name.split("models/")[-1]
-    return name
 
 
 def context_cache_fingerprint(system_instruction: str | None, contents: Any) -> str:

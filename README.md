@@ -50,7 +50,7 @@ See the supporting blog post about this action [here](https://medium.com/google-
 
 ![Features Overview](assets/features-overview.png)
 
-- **AI-Powered Code Reviews**: Automated, constructive line-specific feedback on Pull Requests using Google Gemini models (Gemini 4 Hydrogen by default).
+- **AI-Powered Code Reviews**: Automated, constructive line-specific feedback on Pull Requests using Google Gemini models (Gemini Helium by default).
 - **Automated Issue Triage**: Dynamically labels, prioritises, and triages incoming issues using text descriptions, discussion comments, and attached remote screenshots.
 - **PR Comment & Discussion Thread History**: Automatically retrieves inline review threads and general PR conversation comments, enabling Gemini to track issue resolution, respect developer justifications/disagreements, and avoid repeating resolved suggestions across commits.
 - **Billing Labels for Cost Attribution (Vertex AI only)**: Tags every request with Cloud Billing labels (`component`, `repo`), so spend per repository is a group-by in the billing export rather than a sum of numbers in review comments.
@@ -302,7 +302,7 @@ jobs:
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          gemini_model: 'gemini-4-hydrogen'
+          gemini_model: 'gemini-helium'
           language: 'English (UK)'           # Optional (e.g. English (UK), French, Spanish)
           # persona: 'straight'                # Optional: straight (default), dazbo, palpatine, rick
           # timeout: '60'                     # Optional API timeout in seconds
@@ -434,7 +434,7 @@ jobs:
           command: 'triage'        
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          gemini_model: 'gemini-4-hydrogen'
+          gemini_model: 'gemini-helium'
           language: 'English (UK)'           # Optional
 ```
 
@@ -476,7 +476,7 @@ Excluded comments never reach the prompt and are not counted in the reported tok
 | :--- | :--- | :--- | :--- |
 | `gemini_api_key` | Your Gemini Developer API Key (from Google AI Studio). Omit when authenticating via Vertex AI WIF/ADC. | No (required unless using WIF) | `''` |
 | `github_token` | Repository `GITHUB_TOKEN` (automatically provided by GitHub; no manual secret creation required). | **Yes** | N/A |
-| `gemini_model` | The Gemini model version to target for code review and dynamic context selection. | No | `gemini-4-hydrogen` |
+| `gemini_model` | The Gemini model version to target for code review and dynamic context selection (on Vertex AI, `gemini-helium` is served on `global` and `us` endpoints; use `gemini-4-hydrogen` if `eu` residency is required). | No | `gemini-helium` |
 | `command` | The mode/command to run: `review` (for PR reviews) or `triage` (for issue triaging). | No | `review` |
 | `include_comment_history` | Whether to fetch prior inline review threads and conversation comments from GitHub. | No | `'true'` |
 | `exclude_comment_authors` | Comma-separated GitHub logins whose comments are kept out of the prompt, e.g. `claude[bot]`. Useful when a second automated reviewer posts on the same PRs — see [Excluding another reviewer's comments](#excluding-another-reviewers-comments). | No | `''` |
@@ -485,7 +485,7 @@ Excluded comments never reach the prompt and are not counted in the reported tok
 | `persona` | Reviewer persona overlay (`straight`, `dazbo`, `palpatine`, `rick`). | No | `straight` |
 | `custom_instructions` | Custom instructions or guardrails to extend the review prompt. Can be inline text or a file path in the repository (e.g. `.github/review-instruction-additions.md`). | No | `.github/review-instruction-additions.md` |
 | `skip_inline_suggestions` | Whether to skip automated re-reviews when a commit is created by accepting an inline suggestion via GitHub UI. | No | `'true'` |
-| `thinking_level` | Thinking level for reasoning models (`auto`, `low`, `medium`, `high`, plus `xhigh` on `gemini-4-hydrogen` and `gemini-4-neon`; or `off`/integer token budget on Gemini 3). Empty or `'auto'` lets the pre-flight router choose dynamically (otherwise model default applies); explicit values override the router. See [Reasoning & Thinking Budget Control](#reasoning--thinking-budget-control). | No | `''` |
+| `thinking_level` | Thinking level for reasoning models (`auto`, `minimal`, `low`, `medium`, `high`, `xhigh` on `gemini-helium`; `low`–`xhigh` on `gemini-4-hydrogen`/`gemini-4-neon`; or `off`/integer token budget on Gemini 3). Empty or `'auto'` lets the pre-flight router choose dynamically (otherwise model default applies); explicit values override the router. See [Reasoning & Thinking Budget Control](#reasoning--thinking-budget-control). | No | `''` |
 | `enable_preflight_router` | Run the Decisions API pre-flight PR router (`gemini-decision-2`) on the Gemini Developer API and Gemini Platform multi-region endpoints (`global`, `us`, `eu`) to dynamically route `thinking_level`, pre-inject up to 3 matched skills into Turn 2, and gate Developer Knowledge tools (skipped cleanly on single-region locations). | No | `'true'` |
 | `preflight_confidence_threshold` | Probability confidence threshold in `(0.0, 1.0]` used by the pre-flight router for thinking/skill routing and safe upward fallback. | No | `'0.75'` |
 | `context_mode` | Codebase background context strategy: `'auto'` (default: Invariant Baseline / Full under `max_context_bytes`, else Sparse), `'full'` (force Full Context), `'sparse'` (force Sparse Context with file tree, core docs, and dynamic selection), or `'diff_only'` (skip repository background dump). | No | `'auto'` |
@@ -512,7 +512,7 @@ Excluded comments never reach the prompt and are not counted in the reported tok
 
 ### Reasoning & Thinking Budget Control
 
-When using reasoning models (such as `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-carbon`, or `gemini-3.8-flash`), Gemini uses internal reasoning ("thinking") tokens to analyse code diffs, architectural implications, and complex issue triage before outputting a response.
+When using reasoning models (such as `gemini-helium`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-carbon`, or `gemini-3.8-flash`), Gemini uses internal reasoning ("thinking") tokens to analyse code diffs, architectural implications, and complex issue triage before outputting a response.
 
 * **Default Behaviour (when omitted or `'auto'`) & Pre-Flight PR Router (Gemini Developer API & Gemini Platform `global`/`us`/`eu`)**:
   When `enable_preflight_router: 'true'` (default) and running against the Gemini Developer API (`GEMINI_API_KEY`) or Gemini Platform multi-region endpoints (`global`, `us`, `eu`), a single sub-second **`gemini-decision-2`** call inspects a compact summary of the PR diff (first 40 lines per file, without downloading the full codebase baseline) and bundles three routing decisions:
@@ -521,7 +521,8 @@ When using reasoning models (such as `gemini-4-hydrogen`, `gemini-4-neon`, `gemi
   3. **Developer Knowledge Tool Gating**: Gates off `search_google_developer_knowledge` / `get_google_developer_documents` when the PR is confidently unrelated to Google APIs or Cloud SDKs (leaving tools attached whenever uncertain).
   When running on an unsupported single-region Gemini Platform location (e.g. `us-central1`), or if the router is disabled or errors, it skips cleanly and leaves `thinking_config=None` (or your explicit `thinking_level`).
 * **Categorical Thinking Levels (Gemini 4 & Gemini 3)**:
-  * **`gemini-4-hydrogen` / `gemini-4-*`**: Supports `'low'`, `'medium'`, `'high'`, plus `'xhigh'` (extra-high) on `gemini-4-hydrogen` and `gemini-4-neon`. Because Gemini 4 enforces `'low'` as its minimum reasoning level (rejecting `'minimal'` and `thinking_budget=0` with `400 INVALID_ARGUMENT`), setting `'off'`, `'false'`, `'disabled'`, `'minimal'`, or `'0'` on any `gemini-4-*` model automatically logs a warning and clamps to `'low'` upfront.
+  * **`gemini-helium` (default) & future named models**: Supports all 5 levels: `'minimal'`, `'low'`, `'medium'`, `'high'`, and `'xhigh'`. Setting `'off'`, `'false'`, `'disabled'`, or `'0'` automatically logs a warning and clamps to `'minimal'` upfront.
+  * **`gemini-4-*` (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`)**: Supports `'low'`, `'medium'`, `'high'`, plus `'xhigh'` (extra-high) on `gemini-4-hydrogen` and `gemini-4-neon`. Because Gemini 4 enforces `'low'` as its minimum reasoning level (rejecting `'minimal'` and `thinking_budget=0` with `400 INVALID_ARGUMENT`), setting `'off'`, `'false'`, `'disabled'`, `'minimal'`, or `'0'` on any `gemini-4-*` model automatically logs a warning and clamps to `'low'` upfront.
   * **Gemini 3**: Supports `'minimal'`, `'low'`, `'medium'`, and `'high'`.
 * **Disabling Thinking or Explicit Token Budgets (Gemini 3 only)**:
   * Set `thinking_level` to `'off'`, `'false'`, `'disabled'`, or `0` to pass `thinking_budget=0` on models that support disabling thinking (such as Gemini 3).
@@ -533,7 +534,7 @@ Thinking token usage and its associated cost are tracked and reported separately
         with:
           # Balanced default thinking level for Gemini 4 PR reviews (use 'low' for fast issue triage or trivial PRs)
           thinking_level: 'medium'
-          # Or choose 'high' or 'xhigh' (on gemini-4-hydrogen / gemini-4-neon) for deeper architectural analysis
+          # Or choose 'high' or 'xhigh' (on gemini-helium / gemini-4-hydrogen / gemini-4-neon) for deeper architectural analysis
           # thinking_level: 'high'
 ```
 
@@ -577,7 +578,7 @@ By default, the action uses an intelligent hybrid context engine designed to bal
 
 By default, `service_tier` is **`'standard'`** (fast responses, full priority). For latency-tolerant workflows using Google AI Studio (`GEMINI_API_KEY`), you can **opt in** to `service_tier: 'flex'` — a Preview synchronous inference tier priced at **50% off** all input, cached, thinking, and output tokens:
 
-* **How it works**: Flex sends the exact same synchronous request to the exact same model (supported on Gemini 4 Carbon/Argon/Neon/Hydrogen and Gemini 3.8/3.6/3.5), but Google schedules it onto **off-peak, sheddable compute capacity** rather than reserving real-time capacity. Because Google never auto-upgrades Flex requests server-side, this action raises the HTTP timeout floor to **600s**, performs bounded client-side retries (`5s`, `15s`) on transient capacity shedding (`503`/`429`/`504`), and falls back to `'standard'` when `service_tier_fallback: 'true'` (default).
+* **How it works**: Flex sends the exact same synchronous request to the exact same model (supported on Gemini Helium, Gemini 4 Carbon/Argon/Neon/Hydrogen, and Gemini 3.8/3.6/3.5), but Google schedules it onto **off-peak, sheddable compute capacity** rather than reserving real-time capacity. Because Google never auto-upgrades Flex requests server-side, this action raises the HTTP timeout floor to **600s**, performs bounded client-side retries (`5s`, `15s`) on transient capacity shedding (`503`/`429`/`504`), and falls back to `'standard'` when `service_tier_fallback: 'true'` (default).
 * **Pros**:
   * **50% cost reduction** on every token with **zero GCP project or WIF setup** (same `GEMINI_API_KEY`).
   * **Identical review quality**: same model weights, thinking level, context, and structured JSON/tool execution as `'standard'`.
@@ -770,7 +771,7 @@ Whenever a review run finishes, the action provides token telemetry in two place
    | **Estimated Total Cost** | **$0.0581** |
    | **Endpoint** | Vertex AI (`global`) |
 
-   > Gemini 4 Hydrogen: standard tier, global endpoint; regional endpoints are 10% higher.
+   > Gemini Helium: standard tier, global endpoint; regional endpoints are 10% higher.
    > Cache reads are priced here, but context-cache STORAGE, where the model charges for it separately per token-hour, is not included, so the figure can run slightly low.
 
    </details>
@@ -784,11 +785,11 @@ Token Usage: 265,849 input tokens (94.4% cached), 210 output tokens, 2,048 think
 ### Metrics Explained
 
 * **Total Input (Prompt) Tokens**: The total size (in LLM tokens) of the context sent to Gemini (full repository codebase files, system instructions, PR comment history, and PR diff patch).
-* **Cached Context Tokens (`├── Cached Context Tokens`)**: The portion of input tokens hitting Gemini's context cache. Context caching applies **exclusively to input tokens**, delivering a **95% discount** (`0.05x`) on Gemini 4 (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-carbon`) when running with Durable Implicit Caching on **Vertex AI (`global` or `eu`/`us`) via WIF/ADC** (AI Studio `GEMINI_API_KEY` offers best-effort ephemeral caching only), and a **90% discount** (`0.1x`) via explicit `CachedContent` handles on Gemini 3 models on both AI Studio and Vertex AI.
+* **Cached Context Tokens (`├── Cached Context Tokens`)**: The portion of input tokens hitting Gemini's context cache. Context caching applies **exclusively to input tokens**, delivering a **95% discount** (`0.05x`) on Gemini Helium (`gemini-helium`) and Gemini 4 (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-carbon`) when running with Durable Implicit Caching on **Vertex AI (`global` recommended, or `us`; `eu` is supported on `gemini-4-*`) via WIF/ADC** (AI Studio `GEMINI_API_KEY` offers best-effort ephemeral caching only), and a **90% discount** (`0.1x`) via explicit `CachedContent` handles on Gemini 3 models on both AI Studio and Vertex AI.
 * **PR Comments History Tokens (`├── PR Comments History Tokens`)**: The exact token count consumed by historical inline review threads and conversation comments fetched via the GitHub API and included in the dynamic review context.
 * **Un-cached Fresh Tokens (`└── Un-cached Fresh Tokens`)**: The newly introduced PR diff lines and dynamic skill instructions, billed at standard input rates.
 * **Pre-Flight Router Tokens & Cost (`gemini-decision-2`)**: When the Decisions API pre-flight router runs (Gemini Developer API or Gemini Platform `global`/`us`/`eu`), the telemetry table also reports `Pre-Flight Router Tokens`, `Pre-Flight Routing` (complexity, routed `thinking_level`, Dev Docs gate, and Turn 2 pre-loaded skills), and `Cost (pre-flight router)` (billed flat at `$0.10 / 1M` input tokens, `0` output tokens).
-* **Thinking / Reasoning Tokens**: The internal reasoning tokens consumed by Gemini reasoning models (e.g. `gemini-4-hydrogen`) while evaluating complex logic and diffs.
+* **Thinking / Reasoning Tokens**: The internal reasoning tokens consumed by Gemini reasoning models (e.g. `gemini-helium`) while evaluating complex logic and diffs.
 * **Output Tokens**: The final structured review tokens (markdown comments and suggestions) returned by the model.
 * **Cost (thinking / reasoning) & Cost (response output)**: Under the Google Gemini API pricing model, reasoning/thinking tokens are billed at the **standard output rate** (`rate.output`). Whenever thinking tokens are generated, the cost report transparently splits out the cost of reasoning from the cost of final response candidates, giving you full visibility into the cost impact of your chosen `thinking_level`.
 * **Total Session Tokens**: The combined total of prompt, thinking, and candidate output tokens processed during the review.
@@ -885,7 +886,7 @@ jobs:
           GOOGLE_CLOUD_LOCATION: 'global' # 'global' supports Durable Implicit Caching with standard pricing; use 'eu'/'us' for data residency (+10% surcharge)
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          gemini_model: 'gemini-4-hydrogen'
+          gemini_model: 'gemini-helium'
 ```
 
 > [!NOTE]
@@ -1102,10 +1103,10 @@ For a typical repository with **0.5 MB (~500 KB)** of tracked text files running
 | **Input Tokens** | ~130,000 – 140,000 tokens | ~125,000 tokens for 0.5 MB repo context + ~10,000 tokens for PR diff & system prompt. |
 | **Output Tokens** | ~500 – 1,500 tokens | Structured JSON review summary & line recommendations. |
 
-Rates for **`gemini-4-hydrogen`** (default), which the action applies automatically and prints in the review:
+Rates for **`gemini-helium`** (default — same standard pricing as `gemini-4-hydrogen` with >40% fewer output tokens), which the action applies automatically and prints in the review:
 * **Input**: **$1.50** per 1,000,000 tokens (uncached)
 * **Output**: **$7.50** per 1,000,000 tokens (includes response candidates and reasoning tokens)
-* **Cached input**: **0.05x** the input rate (**$0.075** per 1,000,000 tokens — **95% discount** via Gemini 4 Durable Implicit Caching on **Vertex AI `global` via WIF/ADC**, or `'eu'`/`'us'` with a 10% regional SKU uplift)
+* **Cached input**: **0.05x** the input rate (**$0.075** per 1,000,000 tokens — **95% discount** via Durable Implicit Caching on **Vertex AI `global` via WIF/ADC**, or `'us'` with a 10% regional SKU uplift; `'eu'` residency requires `gemini-4-hydrogen`)
 
 Other supported models in the built-in rate table:
 * **`gemini-4-carbon`**: **$2.00 / $10.00** per 1M input / output through **2026-11-30** (Google pays the Vertex AI promo as a 50% credit back, excluding Cyber Permissive), then **$4.00 / $20.00**. Cached input is `0.05x` the input rate. Rates are for the global endpoint; regional endpoints are 10% higher.
@@ -1114,12 +1115,12 @@ Other supported models in the built-in rate table:
 * **`gemini-decision-2`** / **`gemini-decision-1`**: **$0.10 / $0.00** per 1M input / output (`0` output tokens; context caching not supported).
 * **`gemini-3.8-flash`** / **`gemini-3.7-flash`**: **$0.75 / $3.75** per 1M introductory rate through **2026-12-31**, then **$1.50 / $7.50**. Cached input is `0.1x` the input rate.
 
-**Calculated Cost Per PR Review** (`gemini-4-hydrogen`, uncached baseline):
+**Calculated Cost Per PR Review** (`gemini-helium`, uncached baseline):
 * **Input Cost**: 140,000 x ($1.50 / 1,000,000) = **$0.21**
 * **Output Cost**: 1,500 x ($7.50 / 1,000,000) = **$0.011**
 * **Total Estimated Cost (uncached)**: **~$0.22 per PR review**
 
-Because Gemini 4 isolates the static `base_sha` repository context and baseline images in Turn 0 ahead of the mutable PR diff in Turn 2, repeated commits, `/gemini-review` reruns, and concurrent PRs on **Vertex AI (`global`, or `'eu'`/`'us'` with `+10%` regional uplift)** benefit from **~95% cached hits at a 95% discount** (`$0.075` / 1M base rate) — bringing typical cached runs down to **$0.01–$0.05** per review. By contrast, Google AI Studio (`GEMINI_API_KEY`) runs typically pay uncached input rates across sporadic CI triggers and save cost via `context_mode: 'sparse'`, `max_diff_full_file_bytes`, or opt-in `service_tier: 'flex'`.
+Because Gemini Helium and Gemini 4 isolate the static `base_sha` repository context and baseline images in Turn 0 ahead of the mutable PR diff in Turn 2, repeated commits, `/gemini-review` reruns, and concurrent PRs on **Vertex AI (`global` recommended, or `'us'` for Helium / `'eu'` for `gemini-4-*` with `+10%` regional uplift)** benefit from **~95% cached hits at a 95% discount** (`$0.075` / 1M base rate) — bringing typical cached runs down to **$0.01–$0.05** per review. By contrast, Google AI Studio (`GEMINI_API_KEY`) runs typically pay uncached input rates across sporadic CI triggers and save cost via `context_mode: 'sparse'`, `max_diff_full_file_bytes`, or opt-in `service_tier: 'flex'`.
 
 ### Billing labels (Vertex AI only)
 

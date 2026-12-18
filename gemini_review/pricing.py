@@ -22,6 +22,8 @@ import os
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 
+from .config import normalise_model_id
+
 # Cache reads bill at a fraction of the input rate. Gemini's cached-input price is
 # $0.15 against $1.50, i.e. 0.1x. Per-rate override exists so a vendor changing it is a
 # one-line edit rather than a silently wrong global.
@@ -61,6 +63,14 @@ class Rate:
 # Keys are matched after normalising the model id (see `_normalise`), so
 # "models/gemini-3.8-flash" and "publishers/google/models/gemini-3.8-flash" both resolve.
 RATES: dict[str, Rate] = {
+    "gemini-helium": Rate(
+        input=1.50,
+        output=7.50,
+        label="Gemini Helium",
+        # Cached input is $0.075 against $1.50, i.e. 0.05x (95% implicit cache discount).
+        cache_read=0.05,
+        note="standard tier, global endpoint; regional endpoints are 10% higher",
+    ),
     "gemini-4-carbon": Rate(
         input=4.00,
         output=20.00,
@@ -147,16 +157,6 @@ RATES: dict[str, Rate] = {
 }
 
 
-def _normalise(model: str | None) -> str:
-    """Strip publisher/model prefixes and lowercase, so Vertex and AI Studio ids agree."""
-    if not model:
-        return ""
-    name = model.strip().lower()
-    if "models/" in name:
-        name = name.split("models/")[-1]
-    return name
-
-
 def _today() -> date:
     return datetime.now(timezone.utc).date()
 
@@ -226,7 +226,7 @@ def estimate_cost(usage: dict, model: str | None, config: dict | None = None, to
     is_override = override_rate is not None
     rate = override_rate
     if rate is None:
-        listed = RATES.get(_normalise(model))
+        listed = RATES.get(normalise_model_id(model))
         if listed is None:
             caveats.append(
                 f"No rate entry for '{model or 'unknown model'}' — tokens only. "

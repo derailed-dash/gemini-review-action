@@ -62,6 +62,8 @@ from .config import (
     get_triage_threshold,
     get_visual_diff_media_resolution,
     load_config,
+    normalise_model_id,
+    supports_explicit_context_cache,
 )
 from .context import (
     build_codebase_context,
@@ -263,6 +265,8 @@ __all__ = [
     "get_service_tier_fallback",
     "get_thinking_level",
     "get_triage_engine",
+    "normalise_model_id",
+    "supports_explicit_context_cache",
     "get_triage_media_resolution",
     "get_triage_threshold",
     "get_visual_diff_media_resolution",

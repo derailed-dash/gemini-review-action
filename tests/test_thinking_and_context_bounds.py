@@ -99,6 +99,29 @@ def test_build_thinking_config_gemini4_levels_and_legacy_preservation():
     assert str(cfg_min.thinking_level).upper().endswith("MINIMAL")
 
 
+@pytest.mark.parametrize("off_level", ["off", "false", "disabled", "0"])
+@pytest.mark.parametrize(
+    "modern_model",
+    ["gemini-helium", "publishers/google/models/gemini-helium", "gemini-lithium"],
+)
+def test_build_thinking_config_helium_and_future_models_clamp_off_to_minimal(off_level, modern_model, capsys):
+    cfg = build_thinking_config(off_level, model=modern_model)
+    assert cfg is not None
+    assert str(cfg.thinking_level).upper().endswith("MINIMAL")
+    assert cfg.thinking_budget is None
+    assert "clamping to 'minimal'" in capsys.readouterr().err
+
+
+def test_build_thinking_config_helium_supports_all_five_levels():
+    for level in ("minimal", "low", "medium", "high", "xhigh"):
+        cfg = build_thinking_config(level, model="gemini-helium")
+        assert cfg is not None
+        assert str(cfg.thinking_level).upper().endswith(level.upper())
+
+    assert build_thinking_config("none", model="gemini-helium") is None
+    assert build_thinking_config("default", model="gemini-helium") is None
+
+
 # ==============================================================================
 # 2. Expanded File Exclusions Tests
 # ==============================================================================

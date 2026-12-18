@@ -172,7 +172,7 @@ gh secret list --repo "${GITHUB_OWNER}/${GITHUB_REPO}"
 Note the critical requirements in both workflows:
 - `permissions` MUST include **`id-token: write`** so GitHub Actions can mint the OIDC JWT.
 - Pin both `actions/checkout` (`3d3c42e5aac5ba805825da76410c181273ba90b1` = `v7.0.1`) and `google-github-actions/auth` (`7c6bc770dae815cd3e89ee6cdf493a5fab2cc093` = `v3.0.0`) to full 40-character commit SHAs because the job holds `id-token: write` and write permissions against PRs/issues.
-- Pass `GOOGLE_GENAI_USE_VERTEXAI: 'True'`, `GOOGLE_CLOUD_PROJECT: ${{ secrets.GCP_PROJECT_ID }}`, and `GOOGLE_CLOUD_LOCATION: 'global'` (recommended — same 95% Durable Implicit Caching without the `+10%` regional surcharge; use `'eu'` or `'us'` when regional data residency is required, as single regions like `europe-west4` do not serve `gemini-4-hydrogen`) under `env:` on the `gemini-review-action` step, and omit `gemini_api_key`.
+- Pass `GOOGLE_GENAI_USE_VERTEXAI: 'True'`, `GOOGLE_CLOUD_PROJECT: ${{ secrets.GCP_PROJECT_ID }}`, and `GOOGLE_CLOUD_LOCATION: 'global'` (recommended — same 95% Durable Implicit Caching without the `+10%` regional surcharge; use `'us'` for US data residency with `gemini-helium`, or `'eu'` with `gemini-4-hydrogen` if EU data residency is required) under `env:` on the `gemini-review-action` step, and omit `gemini_api_key`.
 
 ### PR Code Review (`.github/workflows/gemini-review.yml`)
 
@@ -225,10 +225,10 @@ jobs:
         env:
           GOOGLE_GENAI_USE_VERTEXAI: 'True'
           GOOGLE_CLOUD_PROJECT: ${{ secrets.GCP_PROJECT_ID }}
-          GOOGLE_CLOUD_LOCATION: 'global' # Or 'eu' / 'us' for regional data residency (+10% regional surcharge)
+          GOOGLE_CLOUD_LOCATION: 'global' # Recommended for gemini-helium (standard pricing; use 'us' for US residency, or 'eu' with gemini-4-hydrogen)
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          gemini_model: 'gemini-4-hydrogen'
+          gemini_model: 'gemini-helium'
           thinking_level: 'low'
           language: 'English (UK)'
 ```
@@ -265,11 +265,11 @@ jobs:
         env:
           GOOGLE_GENAI_USE_VERTEXAI: 'True'
           GOOGLE_CLOUD_PROJECT: ${{ secrets.GCP_PROJECT_ID }}
-          GOOGLE_CLOUD_LOCATION: 'global' # Or 'eu' / 'us' for regional data residency (+10% regional surcharge)
+          GOOGLE_CLOUD_LOCATION: 'global' # Recommended for gemini-helium (standard pricing; use 'us' for US residency, or 'eu' with gemini-4-hydrogen)
         with:
           command: 'triage'
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          gemini_model: 'gemini-4-hydrogen'
+          gemini_model: 'gemini-helium'
           thinking_level: 'low'
           language: 'English (UK)'
 ```
@@ -315,7 +315,7 @@ On your first PR using Vertex AI WIF:
 
 1. **Workflow logs** should confirm:
    - `Authenticate to Google Cloud via WIF` succeeds cleanly.
-   - `Initialising GenAI Client (Model: gemini-4-hydrogen) using Vertex AI authentication...`
+   - `Initialising GenAI Client (Model: gemini-helium) using Vertex AI authentication...`
    - `Billing labels: {'component': 'gemini-review-action', 'repo': '<owner>_<repo>'}`
    - `Codebase context: running in Invariant Baseline Full Context Mode (...)`
 2. **PR review telemetry (`📊 Token Usage & Cost Efficiency`)**:
@@ -333,5 +333,5 @@ On your first PR using Vertex AI WIF:
 | `Unable to generate an OIDC token` / `id-token` error | Missing OIDC permission on the workflow job | Add `id-token: write` to the job's `permissions:` block. |
 | `Error acquiring credentials` / `unauthorized_client` during WIF exchange | OIDC `--attribute-condition` or `roles/iam.workloadIdentityUser` `--member` mismatch | Verify `attribute.repository_owner` / `attribute.repository` matches your repo and wait ~60s for new IAM bindings to propagate. |
 | `PermissionDenied` calling Vertex AI | Missing `roles/aiplatform.user` or `aiplatform.googleapis.com` disabled | Re-run Step 1 and Step 3 (`roles/aiplatform.user`). |
-| `404 NOT_FOUND` on single-region location (e.g. `europe-west4`) | Gemini 4 models like `gemini-4-hydrogen` are only served on `global`, `us`, and `eu` | Set `GOOGLE_CLOUD_LOCATION: 'global'` (recommended) or `'eu'` / `'us'`. |
+| `404 NOT_FOUND` on single-region or unsupported location (e.g. `europe-west4` or `eu` with `gemini-helium`) | `gemini-helium` is served on `global` and `us` (not `eu` at launch); `gemini-4-hydrogen` is served on `global`, `us`, and `eu` | Set `GOOGLE_CLOUD_LOCATION: 'global'` (recommended) or `'us'` for `gemini-helium`, or use `gemini-4-hydrogen` if `'eu'` residency is required. |
 | `Input Tokens (cached)` stays very low (`0%–5%`) across commits on Gemini 4 | Running an older action release (`< v1.12.2`) that packed baseline images + diff into a single turn, or `context_mode` mutated the prefix | Upgrade to `v1.12.2+` / `@v1` (uses the 3-turn `Content` boundary + clean `system_instruction`) and verify `Invariant Baseline Full Context Mode` appears in runner logs. |
