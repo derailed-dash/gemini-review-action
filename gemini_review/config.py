@@ -61,20 +61,23 @@ def _normalise_model_id(model: str | None) -> str:
     return model.strip().lower().split("models/")[-1]
 
 
+def _is_gemini_3(model: str | None) -> bool:
+    """Return True if the normalised model identifier targets the legacy Gemini 3.x family."""
+    return _normalise_model_id(model).startswith("gemini-3.")
+
+
 def supports_explicit_context_cache(model: str | None) -> bool:
     """Return True only for legacy Gemini 3.x models that use explicit CachedContent.
 
     Modern models (Gemini Helium, Gemini 4, and future named generations) use automatic
     implicit prefix caching and do not support explicit client.caches.create().
     """
-    norm = _normalise_model_id(model)
-    return norm.startswith("gemini-3.")
+    return _is_gemini_3(model)
 
 
 def _is_legacy_budget_model(model: str | None) -> bool:
     """Return True for legacy Gemini 3.x models that accept thinking_budget=0."""
-    norm = _normalise_model_id(model)
-    return norm.startswith("gemini-3.")
+    return _is_gemini_3(model)
 
 
 def _rejects_minimal_thinking(model: str | None) -> bool:
