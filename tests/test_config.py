@@ -102,12 +102,12 @@ class TestConfigAndModelResolution:
         ]
 
     def test_get_attach_markdown_images_defaults_and_validation(self, monkeypatch, capsys):
-        """get_attach_markdown_images defaults to 'all', honours env/config, and validates choices."""
+        """get_attach_markdown_images defaults to 'core', honours env/config, and validates choices."""
         from gemini_review.config import get_attach_markdown_images
 
         monkeypatch.delenv("GEMINI_ATTACH_MARKDOWN_IMAGES", raising=False)
-        assert get_attach_markdown_images() == "all"
-        assert get_attach_markdown_images({"attach_markdown_images": "CORE"}) == "core"
+        assert get_attach_markdown_images() == "core"
+        assert get_attach_markdown_images({"attach_markdown_images": "ALL"}) == "all"
 
         monkeypatch.setenv("GEMINI_ATTACH_MARKDOWN_IMAGES", "  DiFf ")
         assert get_attach_markdown_images({"attach_markdown_images": "all"}) == "diff"
@@ -116,7 +116,7 @@ class TestConfigAndModelResolution:
         assert get_attach_markdown_images() == "none"
 
         monkeypatch.setenv("GEMINI_ATTACH_MARKDOWN_IMAGES", "bogus")
-        assert get_attach_markdown_images() == "all"
+        assert get_attach_markdown_images() == "core"
         err = capsys.readouterr().err
         assert "GEMINI_ATTACH_MARKDOWN_IMAGES" in err or "attach_markdown_images" in err
 

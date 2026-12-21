@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from gemini_review.config import DEFAULT_MODEL
+from gemini_review.config import DEFAULT_ATTACH_MARKDOWN_IMAGES, DEFAULT_MODEL
 from gemini_review.personas import (
     PERSONA_DAZBO,
     PERSONA_PALPATINE,
@@ -105,6 +105,38 @@ def test_install_skill_matches_action_default_model() -> None:
     assert skill_default_model == DEFAULT_MODEL, (
         f"SKILL.md Action Input Reference gemini_model default ({skill_default_model!r}) != "
         f"DEFAULT_MODEL ({DEFAULT_MODEL!r}). Please update SKILL.md (and sync to derailed-dash/dazbo-agent-skills)."
+    )
+
+
+def test_install_skill_matches_action_default_attach_markdown_images() -> None:
+    """Verify attach_markdown_images default in action.yml matches DEFAULT_ATTACH_MARKDOWN_IMAGES and SKILL.md."""
+    action_yml_text = ACTION_YML_PATH.read_text(encoding="utf-8")
+    match = re.search(
+        r"^  attach_markdown_images:\s*\n(?:    [^\n]+\n)*?    default:\s*['\"]?([^'\"\n]+)['\"]?\s*$",
+        action_yml_text,
+        re.MULTILINE,
+    )
+    assert match is not None, "Could not find default under attach_markdown_images in action.yml"
+    action_default = match.group(1).strip()
+    assert action_default == DEFAULT_ATTACH_MARKDOWN_IMAGES, (
+        f"action.yml attach_markdown_images default ({action_default!r}) != "
+        f"DEFAULT_ATTACH_MARKDOWN_IMAGES ({DEFAULT_ATTACH_MARKDOWN_IMAGES!r})"
+    )
+
+    skill_content = SKILL_MD_PATH.read_text(encoding="utf-8")
+    row_match = re.search(
+        r"^\|\s*`attach_markdown_images`\s*\|[^|]+\|\s*`['\"]?([^'\"`|]+)['\"]?`\s*\|",
+        skill_content,
+        re.MULTILINE,
+    )
+    assert row_match is not None, (
+        "Could not find attach_markdown_images row in Action Input Reference table of SKILL.md"
+    )
+    skill_default = row_match.group(1).strip()
+    assert skill_default == DEFAULT_ATTACH_MARKDOWN_IMAGES, (
+        f"SKILL.md Action Input Reference attach_markdown_images default ({skill_default!r}) != "
+        f"DEFAULT_ATTACH_MARKDOWN_IMAGES ({DEFAULT_ATTACH_MARKDOWN_IMAGES!r}). "
+        "Please update SKILL.md (and sync to derailed-dash/dazbo-agent-skills)."
     )
 
 

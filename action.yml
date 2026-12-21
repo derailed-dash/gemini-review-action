@@ -167,9 +167,9 @@ inputs:
     required: false
     default: '262144'
   attach_markdown_images:
-    description: "Scope of Markdown-linked image attachments: 'all' (default, full repo + docs + diff), 'core' (architecture/design/spec docs + extra_context_files + diff additions), 'diff' (diff additions + extra_context_files only), or 'none'."
+    description: "Scope of Markdown-linked image attachments: 'core' (default, architecture/design/spec docs + extra_context_files + diff additions), 'all' (full repo + docs + diff), 'diff' (diff additions + extra_context_files only), or 'none'."
     required: false
-    default: 'all'
+    default: 'core'
   service_tier:
     description: "Inference tier for Google AI Studio (GEMINI_API_KEY): 'standard' (default) or 'flex' (50% token discount with 1-15 min target latency and auto-fallback on capacity shedding; ignored on Vertex AI)."
     required: false

@@ -362,7 +362,11 @@ def post_review(
         if isinstance(preflight_routing, dict) and preflight_routing:
             comp = str(preflight_routing.get("complexity", "unknown")).replace("`", "'").replace("|", "/")
             routed_think = str(preflight_routing.get("thinking_level", "default")).replace("`", "'").replace("|", "/")
-            think_suffix = " (overridden)" if preflight_routing.get("thinking_overridden") else ""
+            think_suffix = (
+                " (overridden)"
+                if preflight_routing.get("thinking_overridden")
+                else (" (follow-up cap)" if preflight_routing.get("followup_capped") else "")
+            )
             dev_docs_state = "attached" if preflight_routing.get("include_dev_knowledge") else "gated off"
             skills_list = preflight_routing.get("matched_skills") or []
             if skills_list:

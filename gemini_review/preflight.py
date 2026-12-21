@@ -341,6 +341,34 @@ def resolve_thinking_level_from_answers(
     return "medium", True, triggered_risks
 
 
+def has_prior_review_comments(
+    review_comments: Sequence[Mapping[str, Any]],
+    issue_comments: Sequence[Mapping[str, Any]],
+) -> bool:
+    """Return True when the PR already has prior review feedback (inline threads or Gemini review summaries)."""
+    if any(isinstance(c, Mapping) for c in review_comments):
+        return True
+
+    for comment in issue_comments:
+        if not isinstance(comment, Mapping):
+            continue
+        body = str(comment.get("body", ""))
+        if "Token Usage & Cost Efficiency" in body or "Gemini Code Review" in body:
+            return True
+    return False
+
+
+def cap_followup_thinking_level(
+    thinking_level: str,
+    *,
+    is_followup_round: bool,
+) -> tuple[str, bool]:
+    """Cap auto-routed thinking_level from 'high'/'xhigh' to 'medium' on follow-up review rounds."""
+    if is_followup_round and thinking_level.strip().lower() in ("high", "xhigh"):
+        return "medium", True
+    return thinking_level, False
+
+
 def format_preloaded_skills_section(
     matched_skills: Sequence[PreflightSkillMatch],
     *,
