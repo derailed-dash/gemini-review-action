@@ -140,12 +140,12 @@ class TestConfigAndModelResolution:
         assert "invalid_mode" in err
 
     def test_get_max_context_bytes_defaults_and_overrides(self, monkeypatch):
-        """get_max_context_bytes defaults to 1536000 and safely falls back on non-positive values."""
+        """get_max_context_bytes defaults to 1048576 (1 MB) and safely falls back on non-positive values."""
         from gemini_review.config import DEFAULT_MAX_CONTEXT_BYTES, get_max_context_bytes
 
         monkeypatch.delenv("GEMINI_MAX_CONTEXT_BYTES", raising=False)
-        assert DEFAULT_MAX_CONTEXT_BYTES == 1500 * 1024
-        assert get_max_context_bytes() == 1536000
+        assert DEFAULT_MAX_CONTEXT_BYTES == 1024 * 1024
+        assert get_max_context_bytes() == 1048576
         assert get_max_context_bytes({"max_context_bytes": "512000"}) == 512000
 
         monkeypatch.setenv("GEMINI_MAX_CONTEXT_BYTES", "2048000")

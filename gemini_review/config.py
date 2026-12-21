@@ -12,7 +12,7 @@ from google.genai import types
 
 DEFAULT_TIMEOUT = 60
 DEFAULT_MODEL = "gemini-helium"
-DEFAULT_MAX_CONTEXT_BYTES = 1500 * 1024
+DEFAULT_MAX_CONTEXT_BYTES = 1024 * 1024
 VALID_CONTEXT_MODES = ("auto", "full", "sparse", "diff_only")
 VALID_ATTACH_MARKDOWN_IMAGES = ("all", "core", "diff", "none")
 DEFAULT_ATTACH_MARKDOWN_IMAGES = "core"
@@ -362,7 +362,7 @@ def get_context_mode(config: dict | None = None) -> str:
 
 
 def get_max_context_bytes(config: dict | None = None) -> int:
-    """Return positive repository context threshold in bytes (default 1536000 / 1.5 MB)."""
+    """Return positive repository context threshold in bytes (default 1048576 / 1 MB)."""
     for source, raw in (
         ("GEMINI_MAX_CONTEXT_BYTES", os.environ.get("GEMINI_MAX_CONTEXT_BYTES")),
         ("max_context_bytes", config.get("max_context_bytes") if config else None),

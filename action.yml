@@ -159,9 +159,9 @@ inputs:
     required: false
     default: 'auto'
   max_context_bytes:
-    description: 'Maximum total size in bytes of repository text files before auto context_mode switches from Full to Sparse (defaults to 1536000 / 1.5 MB).'
+    description: 'Maximum total size in bytes of repository text files before auto context_mode switches from Full to Sparse (defaults to 1048576 / 1 MB).'
     required: false
-    default: '1536000'
+    default: '1048576'
   max_diff_full_file_bytes:
     description: 'Aggregate UTF-8 byte ceiling across all Full Current File Content blocks in the diff prompt (defaults to 262144 / 256 KB; set to 0 to omit full-file copies and review patches only).'
     required: false

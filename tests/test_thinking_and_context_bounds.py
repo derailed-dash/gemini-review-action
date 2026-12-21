@@ -152,6 +152,7 @@ def test_build_thinking_config_helium_supports_all_five_levels():
         "app.js.map",
         "component.snap",
         "test.snapshot",
+        "notebooks/evaluating_adk_agent.ipynb",
         "data.parquet",
         "weights.onnx",
         "model.pt",
@@ -580,7 +581,7 @@ def test_huge_monorepo_simulation(mocker, monkeypatch):
 
     # Mock git / file system helpers
     mocker.patch("gemini_review.get_all_repo_files", return_value=total_repo_files)
-    # Return file sizes such that total > 1.5MB to trigger Sparse Mode
+    # Return file sizes such that total > 1MB to trigger Sparse Mode
     mocker.patch("os.path.getsize", return_value=5000)
     mocker.patch("os.path.isfile", return_value=True)
     mocker.patch("gemini_review.get_file_content", return_value="// mock content")
