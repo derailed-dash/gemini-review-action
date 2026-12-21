@@ -152,6 +152,7 @@ def test_build_thinking_config_helium_supports_all_five_levels():
         "app.js.map",
         "component.snap",
         "test.snapshot",
+        "notebooks/evaluating_adk_agent.ipynb",
         "data.parquet",
         "weights.onnx",
         "model.pt",

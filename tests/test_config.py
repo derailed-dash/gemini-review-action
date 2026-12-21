@@ -142,7 +142,6 @@ class TestConfigAndModelResolution:
     def test_get_max_context_bytes_defaults_and_overrides(self, monkeypatch):
         """get_max_context_bytes defaults to 1048576 (1 MB) and safely falls back on non-positive values."""
         from gemini_review.config import DEFAULT_MAX_CONTEXT_BYTES, get_max_context_bytes
-        from gemini_review.repo import is_text_file
 
         monkeypatch.delenv("GEMINI_MAX_CONTEXT_BYTES", raising=False)
         assert DEFAULT_MAX_CONTEXT_BYTES == 1024 * 1024
@@ -157,9 +156,6 @@ class TestConfigAndModelResolution:
 
         monkeypatch.setenv("GEMINI_MAX_CONTEXT_BYTES", "not-an-int")
         assert get_max_context_bytes() == DEFAULT_MAX_CONTEXT_BYTES
-
-        assert is_text_file("notebooks/evaluating_adk_agent.ipynb") is False
-        assert is_text_file("app/main.py") is True
 
     def test_get_service_tier_defaults_and_validation(self, monkeypatch, capsys):
         """get_service_tier defaults to 'standard', accepts 'standard'|'flex', and validates invalid values."""

@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from gemini_review.config import (
     DEFAULT_ATTACH_MARKDOWN_IMAGES,
     DEFAULT_MAX_CONTEXT_BYTES,
@@ -84,93 +86,39 @@ def test_install_skill_documents_all_personas() -> None:
     )
 
 
-def test_install_skill_matches_action_default_model() -> None:
-    """Verify gemini_model default in action.yml matches DEFAULT_MODEL and SKILL.md."""
+@pytest.mark.parametrize(
+    ("input_name", "expected_default"),
+    [
+        ("gemini_model", DEFAULT_MODEL),
+        ("attach_markdown_images", DEFAULT_ATTACH_MARKDOWN_IMAGES),
+        ("max_context_bytes", str(DEFAULT_MAX_CONTEXT_BYTES)),
+    ],
+)
+def test_install_skill_matches_action_defaults(input_name: str, expected_default: str) -> None:
+    """Verify action.yml defaults match config constants and SKILL.md."""
     action_yml_text = ACTION_YML_PATH.read_text(encoding="utf-8")
     match = re.search(
-        r"^  gemini_model:\s*\n(?:    [^\n]+\n)*?    default:\s*['\"]?([^'\"\n]+)['\"]?\s*$",
+        rf"^  {re.escape(input_name)}:\s*\n(?:    [^\n]+\n)*?    default:\s*['\"]?([^'\"\n]+)['\"]?\s*$",
         action_yml_text,
         re.MULTILINE,
     )
-    assert match is not None, "Could not find default under gemini_model in action.yml"
-    action_default_model = match.group(1).strip()
-    assert action_default_model == DEFAULT_MODEL, (
-        f"action.yml gemini_model default ({action_default_model!r}) != DEFAULT_MODEL ({DEFAULT_MODEL!r})"
-    )
-
-    skill_content = SKILL_MD_PATH.read_text(encoding="utf-8")
-    row_match = re.search(
-        r"^\|\s*`gemini_model`\s*\|[^|]+\|\s*`['\"]?([^'\"`|]+)['\"]?`\s*\|",
-        skill_content,
-        re.MULTILINE,
-    )
-    assert row_match is not None, "Could not find gemini_model row in Action Input Reference table of SKILL.md"
-    skill_default_model = row_match.group(1).strip()
-    assert skill_default_model == DEFAULT_MODEL, (
-        f"SKILL.md Action Input Reference gemini_model default ({skill_default_model!r}) != "
-        f"DEFAULT_MODEL ({DEFAULT_MODEL!r}). Please update SKILL.md (and sync to derailed-dash/dazbo-agent-skills)."
-    )
-
-
-def test_install_skill_matches_action_default_attach_markdown_images() -> None:
-    """Verify attach_markdown_images default in action.yml matches DEFAULT_ATTACH_MARKDOWN_IMAGES and SKILL.md."""
-    action_yml_text = ACTION_YML_PATH.read_text(encoding="utf-8")
-    match = re.search(
-        r"^  attach_markdown_images:\s*\n(?:    [^\n]+\n)*?    default:\s*['\"]?([^'\"\n]+)['\"]?\s*$",
-        action_yml_text,
-        re.MULTILINE,
-    )
-    assert match is not None, "Could not find default under attach_markdown_images in action.yml"
+    assert match is not None, f"Could not find default under {input_name} in action.yml"
     action_default = match.group(1).strip()
-    assert action_default == DEFAULT_ATTACH_MARKDOWN_IMAGES, (
-        f"action.yml attach_markdown_images default ({action_default!r}) != "
-        f"DEFAULT_ATTACH_MARKDOWN_IMAGES ({DEFAULT_ATTACH_MARKDOWN_IMAGES!r})"
+    assert action_default == expected_default, (
+        f"action.yml {input_name} default ({action_default!r}) != {expected_default!r}"
     )
 
     skill_content = SKILL_MD_PATH.read_text(encoding="utf-8")
     row_match = re.search(
-        r"^\|\s*`attach_markdown_images`\s*\|[^|]+\|\s*`['\"]?([^'\"`|]+)['\"]?`\s*\|",
+        rf"^\|\s*`{re.escape(input_name)}`\s*\|[^|]+\|\s*`['\"]?([^'\"`|]+)['\"]?`\s*\|",
         skill_content,
         re.MULTILINE,
     )
-    assert row_match is not None, (
-        "Could not find attach_markdown_images row in Action Input Reference table of SKILL.md"
-    )
+    assert row_match is not None, f"Could not find {input_name} row in Action Input Reference table of SKILL.md"
     skill_default = row_match.group(1).strip()
-    assert skill_default == DEFAULT_ATTACH_MARKDOWN_IMAGES, (
-        f"SKILL.md Action Input Reference attach_markdown_images default ({skill_default!r}) != "
-        f"DEFAULT_ATTACH_MARKDOWN_IMAGES ({DEFAULT_ATTACH_MARKDOWN_IMAGES!r}). "
-        "Please update SKILL.md (and sync to derailed-dash/dazbo-agent-skills)."
-    )
-
-
-def test_install_skill_matches_action_default_max_context_bytes() -> None:
-    """Verify max_context_bytes default in action.yml matches DEFAULT_MAX_CONTEXT_BYTES and SKILL.md."""
-    action_yml_text = ACTION_YML_PATH.read_text(encoding="utf-8")
-    match = re.search(
-        r"^  max_context_bytes:\s*\n(?:    [^\n]+\n)*?    default:\s*['\"]?([^'\"\n]+)['\"]?\s*$",
-        action_yml_text,
-        re.MULTILINE,
-    )
-    assert match is not None, "Could not find default under max_context_bytes in action.yml"
-    expected = str(DEFAULT_MAX_CONTEXT_BYTES)
-    action_default = match.group(1).strip()
-    assert action_default == expected, (
-        f"action.yml max_context_bytes default ({action_default!r}) != DEFAULT_MAX_CONTEXT_BYTES ({expected!r})"
-    )
-
-    skill_content = SKILL_MD_PATH.read_text(encoding="utf-8")
-    row_match = re.search(
-        r"^\|\s*`max_context_bytes`\s*\|[^|]+\|\s*`['\"]?([^'\"`|]+)['\"]?`\s*\|",
-        skill_content,
-        re.MULTILINE,
-    )
-    assert row_match is not None, "Could not find max_context_bytes row in Action Input Reference table of SKILL.md"
-    skill_default = row_match.group(1).strip()
-    assert skill_default == expected, (
-        f"SKILL.md Action Input Reference max_context_bytes default ({skill_default!r}) != "
-        f"DEFAULT_MAX_CONTEXT_BYTES ({expected!r}). "
-        "Please update SKILL.md (and sync to derailed-dash/dazbo-agent-skills)."
+    assert skill_default == expected_default, (
+        f"SKILL.md Action Input Reference {input_name} default ({skill_default!r}) != "
+        f"{expected_default!r}. Please update SKILL.md (and sync to derailed-dash/dazbo-agent-skills)."
     )
 
 
