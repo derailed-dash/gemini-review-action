@@ -15,6 +15,7 @@ DEFAULT_MODEL = "gemini-helium"
 DEFAULT_MAX_CONTEXT_BYTES = 1500 * 1024
 VALID_CONTEXT_MODES = ("auto", "full", "sparse", "diff_only")
 VALID_ATTACH_MARKDOWN_IMAGES = ("all", "core", "diff", "none")
+DEFAULT_ATTACH_MARKDOWN_IMAGES = "core"
 VALID_SERVICE_TIERS = ("standard", "flex")
 VALID_MEDIA_RESOLUTIONS = ("medium", "high")
 VALID_TRIAGE_ENGINES = ("auto", "decisions", "generate_content")
@@ -339,13 +340,13 @@ def _resolve_choice_setting(
 
 
 def get_attach_markdown_images(config: dict | None = None) -> str:
-    """Return Markdown image attachment scope ('all', 'core', 'diff', or 'none'; default 'all')."""
+    """Return Markdown image attachment scope ('all', 'core', 'diff', or 'none'; default 'core')."""
     return _resolve_choice_setting(
         "GEMINI_ATTACH_MARKDOWN_IMAGES",
         config,
         "attach_markdown_images",
         VALID_ATTACH_MARKDOWN_IMAGES,
-        "all",
+        DEFAULT_ATTACH_MARKDOWN_IMAGES,
     )
 
 

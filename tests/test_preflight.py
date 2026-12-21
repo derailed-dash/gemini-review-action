@@ -548,3 +548,178 @@ def test_run_preflight_router_supports_vertexai_multiregion_and_full_noul_bounds
     call_kwargs = mock_client.decisions.create.call_args.kwargs
     assert call_kwargs["model"] == DECISIONS_MODEL
     assert "api_version" not in call_kwargs
+
+
+def test_has_prior_review_comments_detection() -> None:
+    """Detect follow-up rounds from inline threads or Gemini markers, ignoring unrelated bot/human comments."""
+    from gemini_review.preflight import has_prior_review_comments
+
+    assert has_prior_review_comments([], []) is False
+    assert (
+        has_prior_review_comments([], [{"user": {"login": "derailed-dash"}, "body": "/gemini-review"}])
+        is False
+    )
+    assert (
+        has_prior_review_comments([], [{"user": {"login": "github-actions[bot]"}, "body": "Terraform plan: 0 to add"}])
+        is False
+    )
+    assert has_prior_review_comments([{"id": 1, "body": "Fix this"}], []) is True
+    assert (
+        has_prior_review_comments([], [{"user": {"login": "other-user"}, "body": "Token Usage & Cost Efficiency"}])
+        is True
+    )
+    assert (
+        has_prior_review_comments([], [{"user": {"login": "other-user"}, "body": "## Gemini Code Review"}])
+        is True
+    )
+
+
+def test_cap_followup_thinking_level() -> None:
+    """Cap 'high'/'xhigh' to 'medium' on follow-up rounds only."""
+    from gemini_review.preflight import cap_followup_thinking_level
+
+    assert cap_followup_thinking_level("high", is_followup_round=True) == ("medium", True)
+    assert cap_followup_thinking_level("xhigh", is_followup_round=True) == ("medium", True)
+    assert cap_followup_thinking_level("medium", is_followup_round=True) == ("medium", False)
+    assert cap_followup_thinking_level("low", is_followup_round=True) == ("low", False)
+    assert cap_followup_thinking_level("high", is_followup_round=False) == ("high", False)
+    assert cap_followup_thinking_level("xhigh", is_followup_round=False) == ("xhigh", False)
+
+
+def test_post_review_telemetry_shows_followup_cap(mocker) -> None:
+    """Verify post_review telemetry renders '(follow-up cap)' when followup_capped is True."""
+    from gemini_review.github import post_review
+    from gemini_review.schemas import ReviewResult
+
+    mock_post = mocker.patch(
+        "gemini_review.github.post_with_retry",
+        return_value=mocker.Mock(status_code=200, text="{}"),
+    )
+    review = ReviewResult(summary="All clear.", general_feedback=[], comments=[])
+    usage = {
+        "prompt_tokens": 1000,
+        "cached_tokens": 900,
+        "candidates_tokens": 100,
+        "thoughts_tokens": 200,
+        "total_tokens": 1300,
+        "cache_percentage": 90.0,
+        "fresh_tokens": 100,
+        "model": "gemini-helium",
+        "preflight_routing": {
+            "complexity": "complex",
+            "thinking_level": "medium",
+            "thinking_overridden": False,
+            "followup_capped": True,
+            "include_dev_knowledge": True,
+            "matched_skills": [],
+        },
+    }
+    post_review("owner/repo", 1, "abc123", review, {}, usage_metadata=usage, config={})
+    body = mock_post.call_args.args[2]["body"]
+    assert "`complex` -> thinking `medium` (follow-up cap)" in body
+
+
+def test_main_followup_round_caps_routed_high_thinking_but_respects_explicit_override(
+    tmp_path, monkeypatch, mocker
+) -> None:
+    """End-to-end main() caps auto-routed high thinking on follow-up rounds unless explicitly overridden."""
+    import json
+
+    from google.genai import types
+
+    from gemini_pr_review import main
+    from gemini_review.preflight import PreflightRoutingResult
+
+    event_file = tmp_path / "event.json"
+    event_file.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "number": 42,
+                    "head": {"sha": "headsha123"},
+                    "base": {"sha": "basesha123"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "app.py").write_text("print('hi')\n", encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_SKIP_INLINE_SUGGESTIONS", "false")
+    monkeypatch.setenv("GEMINI_INCLUDE_COMMENT_HISTORY", "true")
+    monkeypatch.setenv("GEMINI_ENABLE_PREFLIGHT_ROUTER", "true")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-helium")
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("GEMINI_THINKING_LEVEL", raising=False)
+
+    mocker.patch(
+        "gemini_review.get_pr_files",
+        return_value=[{"filename": "app.py", "status": "modified", "patch": "@@ -1 +1 @@\n-old\n+new"}],
+    )
+    mocker.patch("gemini_review.build_codebase_context", return_value="")
+    mocker.patch(
+        "gemini_review.get_pr_comments",
+        return_value=(
+            [{"id": 1, "path": "app.py", "line": 1, "body": "Fix bug", "user": {"login": "github-actions[bot]"}}],
+            [],
+        ),
+    )
+    mocker.patch(
+        "gemini_review.run_preflight_router",
+        return_value=PreflightRoutingResult(
+            complexity="complex",
+            complexity_confidence=0.95,
+            risk_flags={"touches_security_or_auth": 0.9},
+            triggered_risk_flags=["touches_security_or_auth"],
+            upward_fallback_applied=False,
+            thinking_level="high",
+            include_dev_knowledge=False,
+            dev_docs_probability=0.05,
+            matched_skills=[],
+            input_tokens=200,
+            total_tokens=200,
+            cost_usd=0.0001,
+            elapsed_ms=50.0,
+        ),
+    )
+    mock_post_review = mocker.patch("gemini_review.post_review")
+    mocker.patch("gemini_review.post_commit_status")
+
+    mock_client = mocker.MagicMock()
+    mock_client.models.count_tokens.return_value = mocker.Mock(total_tokens=100)
+    resp = mocker.Mock()
+    resp.text = json.dumps({"summary": "LGTM", "general_feedback": [], "comments": []})
+    resp.candidates = [mocker.Mock(content=types.Content(role="model", parts=[types.Part.from_text(text=resp.text)]))]
+    resp.function_calls = None
+    resp.usage_metadata = mocker.Mock(
+        prompt_token_count=100,
+        cached_content_token_count=0,
+        candidates_token_count=20,
+        thoughts_token_count=10,
+        total_token_count=130,
+    )
+    mock_client.models.generate_content.return_value = resp
+    mocker.patch("google.genai.Client", return_value=mock_client)
+
+    # Case A: auto thinking on follow-up round caps routed 'high' -> 'medium'
+    main()
+    gen_cfg_auto = mock_client.models.generate_content.call_args.kwargs["config"]
+    assert gen_cfg_auto.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
+    routing_auto = mock_post_review.call_args.kwargs["usage_metadata"]["preflight_routing"]
+    assert routing_auto["thinking_level"] == "medium"
+    assert routing_auto["followup_capped"] is True
+    assert routing_auto["thinking_overridden"] is False
+
+    # Case B: explicit thinking_level='high' bypasses the follow-up cap
+    monkeypatch.setenv("GEMINI_THINKING_LEVEL", "high")
+    main()
+    gen_cfg_explicit = mock_client.models.generate_content.call_args.kwargs["config"]
+    assert gen_cfg_explicit.thinking_config.thinking_level == types.ThinkingLevel.HIGH
+    routing_explicit = mock_post_review.call_args.kwargs["usage_metadata"]["preflight_routing"]
+    assert routing_explicit["thinking_overridden"] is True
+    assert routing_explicit["followup_capped"] is False

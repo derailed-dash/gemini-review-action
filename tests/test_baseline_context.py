@@ -57,9 +57,10 @@ class TestGitBaselineTreeHelpers:
         assert mock_run.call_count == 1
         assert mock_run.call_args[0][0] == ["git", "rev-parse", "--verify", "--quiet", "abc123def456^{tree}"]
 
-    def test_ensure_git_ref_available_fetches_shallow_when_missing(self, mocker):
+    def test_ensure_git_ref_available_fetches_shallow_when_missing(self, mocker, monkeypatch):
         from gemini_review.repo import ensure_git_ref_available
 
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
         calls: list[list[str]] = []
 
         def _fake_run(cmd, **kwargs):
@@ -69,7 +70,7 @@ class TestGitBaselineTreeHelpers:
                 rev_calls = sum(1 for c in calls if c[:2] == ["git", "rev-parse"])
                 return mocker.Mock(returncode=1 if rev_calls == 1 else 0)
             if cmd[:2] == ["git", "fetch"]:
-                return mocker.Mock(returncode=0)
+                return mocker.Mock(returncode=0, stderr="")
             raise AssertionError(f"Unexpected command: {cmd}")
 
         mocker.patch("gemini_review.repo.subprocess.run", side_effect=_fake_run)
@@ -80,12 +81,69 @@ class TestGitBaselineTreeHelpers:
             ["git", "rev-parse", "--verify", "--quiet", "deadbeef1234^{tree}"],
         ]
 
-    def test_ensure_git_ref_available_returns_false_on_fetch_failure(self, mocker):
+    def test_ensure_git_ref_available_uses_ephemeral_github_token_header(self, mocker, monkeypatch):
+        import base64
+
         from gemini_review.repo import ensure_git_ref_available
+
+        token = "ghs_test_ephemeral_token_123"
+        expected_b64 = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+        monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com/")
+
+        captured_cmds: list[list[str]] = []
+        captured_envs: list[dict | None] = []
+
+        def _fake_run(cmd, **kwargs):
+            captured_cmds.append(cmd)
+            captured_envs.append(kwargs.get("env"))
+            if cmd[:2] == ["git", "rev-parse"]:
+                rev_calls = sum(1 for c in captured_cmds if c[:2] == ["git", "rev-parse"])
+                return mocker.Mock(returncode=1 if rev_calls == 1 else 0)
+            return mocker.Mock(returncode=0, stderr="")
+
+        mocker.patch("gemini_review.repo.subprocess.run", side_effect=_fake_run)
+        assert ensure_git_ref_available("deadbeef1234", timeout=15) is True
+        assert captured_cmds[1] == ["git", "fetch", "--no-tags", "--depth=1", "origin", "deadbeef1234"]
+        assert captured_envs[1] is not None
+        assert captured_envs[1]["GIT_TERMINAL_PROMPT"] == "0"
+        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "1"
+        assert captured_envs[1]["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_0"] == f"AUTHORIZATION: basic {expected_b64}"
+
+    def test_ensure_git_ref_available_logs_warning_and_redacts_token_on_failure(self, mocker, monkeypatch, capsys):
+        import base64
+
+        from gemini_review.repo import ensure_git_ref_available
+
+        token = "ghs_secret_do_not_leak_999"
+        b64 = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+        monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
 
         mocker.patch(
             "gemini_review.repo.subprocess.run",
-            side_effect=[mocker.Mock(returncode=1), mocker.Mock(returncode=128), mocker.Mock(returncode=1)],
+            side_effect=[
+                mocker.Mock(returncode=1),
+                mocker.Mock(returncode=128, stderr=f"fatal: auth failed for {token} header {b64}"),
+                mocker.Mock(returncode=1),
+            ],
+        )
+        assert ensure_git_ref_available("deadbeef1234") is False
+        err = capsys.readouterr().err
+        assert "Warning:" in err
+        assert "exit=128" in err
+        assert token not in err
+        assert b64 not in err
+        assert "***" in err
+
+    def test_ensure_git_ref_available_returns_false_on_fetch_failure(self, mocker, monkeypatch):
+        from gemini_review.repo import ensure_git_ref_available
+
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        mocker.patch(
+            "gemini_review.repo.subprocess.run",
+            side_effect=[mocker.Mock(returncode=1), mocker.Mock(returncode=128, stderr=""), mocker.Mock(returncode=1)],
         )
         assert ensure_git_ref_available("deadbeef1234") is False
 
@@ -231,7 +289,7 @@ class TestInvariantBaselineContextAndModes:
         assert tel_full["context_mode"] == "full_baseline"
         assert "return 'base'" in ctx_full
 
-    def test_baseline_falls_back_gracefully_when_ref_missing(self, tmp_path, monkeypatch, mocker):
+    def test_baseline_falls_back_gracefully_when_ref_missing(self, tmp_path, monkeypatch, mocker, capsys):
         from gemini_review.context import build_codebase_context
 
         repo, _ = _init_temp_repo(tmp_path, {"README.md": "# Hi", "helper.py": "HELPER_WORKING_TREE"})
@@ -248,6 +306,10 @@ class TestInvariantBaselineContextAndModes:
         assert telemetry.get("context_mode") == "full"
         assert not telemetry.get("baseline_included")
         assert "HELPER_WORKING_TREE" in ctx
+        err = capsys.readouterr().err
+        assert "Warning:" in err
+        assert "Working-Tree Context Mode" in err
+        assert "implicit prefix caching will not hit across commits" in err
 
     def test_main_baseline_integration_eliminates_duplicate_full_content(self, tmp_path, monkeypatch, mocker):
         """End-to-end main() builds base_sha prefix first and omits redundant Full Current File Content."""

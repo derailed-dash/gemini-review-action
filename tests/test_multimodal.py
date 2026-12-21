@@ -767,7 +767,7 @@ def test_tiered_media_resolution_applied_across_roles(tmp_path, mocker, monkeypa
     ctx_parts: list = []
     build_codebase_context(
         files=[{"filename": "app.py", "status": "modified"}],
-        config={"max_context_bytes": 10000, "extra_context_files": "spec.pdf"},
+        config={"max_context_bytes": 10000, "extra_context_files": "spec.pdf", "attach_markdown_images": "all"},
         multimodal_parts=ctx_parts,
     )
     ctx_media = [p for p in ctx_parts if isinstance(p, types.Part)]
@@ -779,7 +779,7 @@ def test_tiered_media_resolution_applied_across_roles(tmp_path, mocker, monkeypa
     ctx_parts_high: list = []
     build_codebase_context(
         files=[{"filename": "app.py", "status": "modified"}],
-        config={"max_context_bytes": 10000},
+        config={"max_context_bytes": 10000, "attach_markdown_images": "all"},
         multimodal_parts=ctx_parts_high,
     )
     assert ctx_parts_high[1].media_resolution.level == types.PartMediaResolutionLevel.MEDIA_RESOLUTION_HIGH
@@ -954,3 +954,37 @@ def test_extra_context_files_and_renamed_images_deduplicated_against_visual_diff
     assert any("keep.png" in lbl for lbl in labels)
     assert not any("old.png" in lbl for lbl in labels)
     assert not any("new.png" in lbl for lbl in labels)
+
+
+def test_default_attach_markdown_images_core_skips_blog_keeps_architecture(tmp_path, monkeypatch):
+    """Default attach_markdown_images ('core') attaches architecture diagrams and skips blog images."""
+    from gemini_review.context import build_codebase_context
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GEMINI_ATTACH_MARKDOWN_IMAGES", raising=False)
+    blog_dir = tmp_path / "docs" / "blog"
+    blog_dir.mkdir(parents=True)
+    png = _minimal_png_bytes()
+    (tmp_path / "docs" / "arch.png").write_bytes(png)
+    (blog_dir / "meme.png").write_bytes(png)
+    arch_md = "# Architecture\n![Arch](arch.png)\n"
+    blog_md = "# Blog Post\n![Meme](meme.png)\n"
+    (tmp_path / "docs" / "architecture.md").write_text(arch_md, encoding="utf-8")
+    (blog_dir / "post.md").write_text(blog_md, encoding="utf-8")
+
+    monkeypatch.setattr(
+        "gemini_review.prompts.get_all_repo_files",
+        lambda: ["docs/architecture.md", "docs/blog/post.md", "docs/arch.png", "docs/blog/meme.png"],
+    )
+    file_map = {"docs/architecture.md": arch_md, "docs/blog/post.md": blog_md}
+    monkeypatch.setattr("gemini_review.prompts.get_file_content", lambda f: file_map.get(f, ""))
+
+    parts: list = []
+    build_codebase_context(
+        files=[{"filename": "app.py", "status": "modified"}],
+        config={"max_context_bytes": 10000},
+        multimodal_parts=parts,
+    )
+    labels = [p for p in parts if isinstance(p, str)]
+    assert any("arch.png" in lbl for lbl in labels)
+    assert not any("meme.png" in lbl for lbl in labels)

@@ -21,6 +21,7 @@ from .budget import (
     report_capped_patches,
 )
 from .config import (
+    DEFAULT_ATTACH_MARKDOWN_IMAGES,
     DEFAULT_CONTEXT_MEDIA_RESOLUTION,
     DEFAULT_ENABLE_PREFLIGHT_ROUTER,
     DEFAULT_MAX_CONTEXT_BYTES,
@@ -147,7 +148,9 @@ from .preflight import (
     PreflightSkillMatch,
     build_preflight_diff_summary,
     build_preflight_questions,
+    cap_followup_thinking_level,
     format_preloaded_skills_section,
+    has_prior_review_comments,
     resolve_thinking_level_from_answers,
     run_preflight_router,
 )
@@ -220,6 +223,7 @@ __all__ = [
     "effective_rate",
     "estimate_cost",
     "usd",
+    "DEFAULT_ATTACH_MARKDOWN_IMAGES",
     "DEFAULT_CONTEXT_MEDIA_RESOLUTION",
     "DEFAULT_ENABLE_PREFLIGHT_ROUTER",
     "DEFAULT_MAX_CONTEXT_BYTES",
@@ -242,7 +246,9 @@ __all__ = [
     "PreflightSkillMatch",
     "build_preflight_diff_summary",
     "build_preflight_questions",
+    "cap_followup_thinking_level",
     "format_preloaded_skills_section",
+    "has_prior_review_comments",
     "resolve_thinking_level_from_answers",
     "run_preflight_router",
     "get_enable_preflight_router",

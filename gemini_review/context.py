@@ -436,56 +436,63 @@ def build_codebase_context(
         and context_mode in ("auto", "full")
         and (fn_get_all_repo_files is get_all_repo_files or fn_list_git_tree_files is not list_git_tree_files)
     )
-    if can_try_baseline and base_sha and fn_ensure_git_ref_available(base_sha):
-        tree_entries = fn_list_git_tree_files(base_sha)
-        baseline_entries = [
-            (path, size)
-            for path, size in tree_entries
-            if fn_is_text_file(path) and not matches_exclude_patterns(path, context_exclude_patterns)
-        ]
-        baseline_total_size = sum(size for _, size in baseline_entries)
-        if baseline_entries and (context_mode == "full" or baseline_total_size <= max_context_bytes):
+    if can_try_baseline and base_sha:
+        if fn_ensure_git_ref_available(base_sha):
+            tree_entries = fn_list_git_tree_files(base_sha)
+            baseline_entries = [
+                (path, size)
+                for path, size in tree_entries
+                if fn_is_text_file(path) and not matches_exclude_patterns(path, context_exclude_patterns)
+            ]
+            baseline_total_size = sum(size for _, size in baseline_entries)
+            if baseline_entries and (context_mode == "full" or baseline_total_size <= max_context_bytes):
+                print(
+                    f"Codebase context: running in Invariant Baseline Full Context Mode "
+                    f"({len(baseline_entries)} files, {baseline_total_size:,} bytes at base ref).",
+                    file=sys.stderr,
+                )
+                baseline_texts = fn_read_git_tree_texts(base_sha, [p for p, _ in baseline_entries])
+                prompt_parts.append("=== Repository Context (Full Codebase Baseline) ===")
+                prompt_parts.append(
+                    "Below are the tracked repository files at the pre-PR baseline commit for codebase context "
+                    "(apply the Pull Request diffs in the section below to see the proposed changes):\n"
+                )
+                baseline_capped: list[str] = []
+                included_baseline_files: set[str] = set()
+                for path, _ in baseline_entries:
+                    content = baseline_texts.get(path)
+                    if not content:
+                        continue
+                    content, was_capped = cap_file_content(content, path, file_byte_limit)
+                    if was_capped:
+                        baseline_capped.append(path)
+                    prompt_parts.append(f"--- File: {path} ---")
+                    prompt_parts.append(content)
+                    prompt_parts.append("-----------------\n")
+                    included_baseline_files.add(_normalise_relative_posix(path))
+                    if path.lower().endswith((".md", ".markdown")) and _should_attach_background_md_images(
+                        attach_mode, path
+                    ):
+                        _attach_markdown_images(content, path, target_parts=multimodal_parts, git_ref=base_sha)
+                report_capped(baseline_capped, file_byte_limit)
+                prompt_parts.append("=========================================\n")
+
+                if extra_files:
+                    _attach_extra_files()
+                # Scan PR-diff Markdown additions AFTER the invariant prefix into the dynamic tail.
+                _scan_pr_diff_markdown_images()
+
+                if context_telemetry is not None and isinstance(context_telemetry, dict):
+                    context_telemetry["context_mode"] = "full_baseline"
+                    context_telemetry["baseline_included"] = True
+                    context_telemetry["baseline_included_files"] = included_baseline_files
+                return "\n".join(prompt_parts)
+        else:
             print(
-                f"Codebase context: running in Invariant Baseline Full Context Mode "
-                f"({len(baseline_entries)} files, {baseline_total_size:,} bytes at base ref).",
+                f"Warning: Baseline ref '{base_sha[:12]}' is unavailable; falling back to "
+                "Working-Tree Context Mode (implicit prefix caching will not hit across commits).",
                 file=sys.stderr,
             )
-            baseline_texts = fn_read_git_tree_texts(base_sha, [p for p, _ in baseline_entries])
-            prompt_parts.append("=== Repository Context (Full Codebase Baseline) ===")
-            prompt_parts.append(
-                "Below are the tracked repository files at the pre-PR baseline commit for codebase context "
-                "(apply the Pull Request diffs in the section below to see the proposed changes):\n"
-            )
-            baseline_capped: list[str] = []
-            included_baseline_files: set[str] = set()
-            for path, _ in baseline_entries:
-                content = baseline_texts.get(path)
-                if not content:
-                    continue
-                content, was_capped = cap_file_content(content, path, file_byte_limit)
-                if was_capped:
-                    baseline_capped.append(path)
-                prompt_parts.append(f"--- File: {path} ---")
-                prompt_parts.append(content)
-                prompt_parts.append("-----------------\n")
-                included_baseline_files.add(_normalise_relative_posix(path))
-                if path.lower().endswith((".md", ".markdown")) and _should_attach_background_md_images(
-                    attach_mode, path
-                ):
-                    _attach_markdown_images(content, path, target_parts=multimodal_parts, git_ref=base_sha)
-            report_capped(baseline_capped, file_byte_limit)
-            prompt_parts.append("=========================================\n")
-
-            if extra_files:
-                _attach_extra_files()
-            # Scan PR-diff Markdown additions AFTER the invariant prefix into the dynamic tail.
-            _scan_pr_diff_markdown_images()
-
-            if context_telemetry is not None and isinstance(context_telemetry, dict):
-                context_telemetry["context_mode"] = "full_baseline"
-                context_telemetry["baseline_included"] = True
-                context_telemetry["baseline_included_files"] = included_baseline_files
-            return "\n".join(prompt_parts)
 
     # Working-tree fallback (when base_sha is absent/unavailable, sparse mode is chosen, or
     # unit tests patch get_all_repo_files directly).

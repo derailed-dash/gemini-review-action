@@ -5,12 +5,14 @@ matching core repository documentation, parsing import references, and bounding 
 for dynamic context selection.
 """
 
+import base64
 import fnmatch
 import os
 import re
 import subprocess
 import sys
 from pathlib import PurePosixPath
+from urllib.parse import urlparse
 
 
 def is_text_file(filename: str) -> bool:
@@ -208,8 +210,14 @@ def _is_safe_git_ref(ref: str) -> bool:
     return bool(_SAFE_GIT_REF_RE.fullmatch(ref))
 
 
-def ensure_git_ref_available(ref: str, *, timeout: int = 30) -> bool:
-    """Verify `<ref>^{tree}` exists locally, performing a single-commit shallow fetch if missing."""
+def ensure_git_ref_available(ref: str, *, timeout: int = 30, github_token: str | None = None) -> bool:
+    """Verify `<ref>^{tree}` exists locally, performing a single-commit shallow fetch if missing.
+
+    When `github_token` (or `GITHUB_TOKEN`) is available, passes it ephemerally via
+    `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` environment variables so
+    workflows using `persist-credentials: false` can fetch the baseline commit without
+    exposing credentials in process `argv` or persisting them to `.git/config`.
+    """
     if not _is_safe_git_ref(ref):
         return False
 
@@ -226,12 +234,42 @@ def ensure_git_ref_available(ref: str, *, timeout: int = 30) -> bool:
     except Exception:
         return False
 
+    token = (os.environ.get("GITHUB_TOKEN", "") if github_token is None else github_token).strip()
+    basic_auth = ""
+    fetch_cmd = ["git", "fetch", "--no-tags", "--depth=1", "origin", ref]
+    fetch_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if token:
+        raw_server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").strip().rstrip("/")
+        parsed = urlparse(raw_server)
+        server_url = (
+            f"{parsed.scheme}://{parsed.netloc}"
+            if parsed.scheme == "https" and parsed.netloc and not any(ch.isspace() for ch in raw_server)
+            else "https://github.com"
+        )
+        basic_auth = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        fetch_env.update(
+            {
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": f"http.{server_url}/.extraheader",
+                "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic_auth}",
+            }
+        )
+
+    def _redact(text: str) -> str:
+        sanitised = text
+        if basic_auth:
+            sanitised = sanitised.replace(basic_auth, "***")
+        if token:
+            sanitised = sanitised.replace(token, "***")
+        return sanitised
+
     try:
-        subprocess.run(
-            ["git", "fetch", "--no-tags", "--depth=1", "origin", ref],
+        fetch_res = subprocess.run(
+            fetch_cmd,
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=fetch_env,
         )
         verify = subprocess.run(
             ["git", "rev-parse", "--verify", "--quiet", tree_ref],
@@ -239,9 +277,23 @@ def ensure_git_ref_available(ref: str, *, timeout: int = 30) -> bool:
             text=True,
             timeout=timeout,
         )
-        return verify.returncode == 0
+        if verify.returncode == 0:
+            return True
+        raw_stderr = (getattr(fetch_res, "stderr", "") or "").strip()
+        single_line = " ".join(_redact(raw_stderr).splitlines())[:300]
+        detail = f": {single_line}" if single_line else ""
+        print(
+            f"Warning: Could not fetch baseline ref '{ref}' (exit={getattr(fetch_res, 'returncode', 'unknown')}"
+            f"{detail}).",
+            file=sys.stderr,
+        )
+        return False
     except Exception as exc:
-        print(f"Notice: Could not fetch baseline ref '{ref}' ({exc}).", file=sys.stderr)
+        safe_exc = " ".join(_redact(str(exc)).splitlines())[:300]
+        print(
+            f"Warning: Could not fetch baseline ref '{ref}' ({safe_exc}).",
+            file=sys.stderr,
+        )
         return False
 
 

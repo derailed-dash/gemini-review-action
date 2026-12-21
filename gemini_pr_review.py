@@ -327,12 +327,22 @@ def main():
 
     comment_history_str = ""
     comment_history_tokens = 0
+    is_followup_round = False
     if should_include_comments and not is_dry_run and repository and pr_number:
         print(f"Fetching prior PR comments for PR #{pr_number}...", file=sys.stderr)
         review_comments, issue_comments = gr.get_pr_comments(repository, pr_number, headers, timeout=timeout)
         excluded_authors = gr.parse_excluded_authors(os.environ.get("GEMINI_EXCLUDE_COMMENT_AUTHORS"))
         if excluded_authors:
             print(f"Comment history: excluding authors {sorted(excluded_authors)}.", file=sys.stderr)
+            filtered_review_comments = gr.filter_comment_authors(review_comments, excluded_authors)
+            filtered_issue_comments = gr.filter_comment_authors(issue_comments, excluded_authors)
+        else:
+            filtered_review_comments = review_comments
+            filtered_issue_comments = issue_comments
+        is_followup_round = gr.has_prior_review_comments(
+            filtered_review_comments,
+            filtered_issue_comments,
+        )
         comment_history_str = gr.format_pr_comment_history(review_comments, issue_comments, excluded_authors)
         if comment_history_str:
             comment_history_tokens = gr.count_text_tokens(client, model_name, comment_history_str)
@@ -678,9 +688,20 @@ def main():
                 codebase_context, codebase_multimodal_parts, dynamic_pr_prompt, tail_visual_parts
             )
 
-    thinking_level = (
-        preflight_result.thinking_level if (preflight_result is not None and thinking_is_auto) else raw_thinking_level
-    )
+    followup_capped = False
+    if preflight_result is not None and thinking_is_auto:
+        thinking_level, followup_capped = gr.cap_followup_thinking_level(
+            preflight_result.thinking_level,
+            is_followup_round=is_followup_round,
+        )
+        if followup_capped:
+            print(
+                f"Pre-flight router: follow-up review round detected (prior review comments present); "
+                f"capping routed thinking_level from '{preflight_result.thinking_level}' to '{thinking_level}'.",
+                file=sys.stderr,
+            )
+    else:
+        thinking_level = raw_thinking_level
     thinking_cfg = gr.build_thinking_config(thinking_level or None, model=model_name)
 
     if cached_content_name:
@@ -924,6 +945,7 @@ def main():
                     "complexity": preflight_result.complexity,
                     "thinking_level": thinking_level or "default",
                     "thinking_overridden": not thinking_is_auto,
+                    "followup_capped": followup_capped,
                     "include_dev_knowledge": preflight_result.include_dev_knowledge,
                     "matched_skills": injected_skill_names,
                 }
