@@ -555,10 +555,7 @@ def test_has_prior_review_comments_detection() -> None:
     from gemini_review.preflight import has_prior_review_comments
 
     assert has_prior_review_comments([], []) is False
-    assert (
-        has_prior_review_comments([], [{"user": {"login": "derailed-dash"}, "body": "/gemini-review"}])
-        is False
-    )
+    assert has_prior_review_comments([], [{"user": {"login": "derailed-dash"}, "body": "/gemini-review"}]) is False
     assert (
         has_prior_review_comments([], [{"user": {"login": "github-actions[bot]"}, "body": "Terraform plan: 0 to add"}])
         is False
@@ -568,10 +565,7 @@ def test_has_prior_review_comments_detection() -> None:
         has_prior_review_comments([], [{"user": {"login": "other-user"}, "body": "Token Usage & Cost Efficiency"}])
         is True
     )
-    assert (
-        has_prior_review_comments([], [{"user": {"login": "other-user"}, "body": "## Gemini Code Review"}])
-        is True
-    )
+    assert has_prior_review_comments([], [{"user": {"login": "other-user"}, "body": "## Gemini Code Review"}]) is True
 
 
 def test_cap_followup_thinking_level() -> None:

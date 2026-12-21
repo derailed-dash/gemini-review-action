@@ -111,6 +111,39 @@ class TestGitBaselineTreeHelpers:
         assert captured_envs[1]["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
         assert captured_envs[1]["GIT_CONFIG_VALUE_0"] == f"AUTHORIZATION: basic {expected_b64}"
 
+    def test_ensure_git_ref_available_appends_to_existing_git_config_count(self, mocker, monkeypatch):
+        import base64
+
+        from gemini_review.repo import ensure_git_ref_available
+
+        token = "ghs_test_append_token_456"
+        expected_b64 = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+        monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", "false")
+
+        captured_envs: list[dict | None] = []
+        call_num = 0
+
+        def _fake_run(cmd, **kwargs):
+            nonlocal call_num
+            call_num += 1
+            captured_envs.append(kwargs.get("env"))
+            if cmd[:2] == ["git", "rev-parse"]:
+                return mocker.Mock(returncode=1 if call_num == 1 else 0)
+            return mocker.Mock(returncode=0, stderr="")
+
+        mocker.patch("gemini_review.repo.subprocess.run", side_effect=_fake_run)
+        assert ensure_git_ref_available("deadbeef1234", timeout=15) is True
+        assert captured_envs[1] is not None
+        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "2"
+        assert captured_envs[1]["GIT_CONFIG_KEY_0"] == "core.autocrlf"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_0"] == "false"
+        assert captured_envs[1]["GIT_CONFIG_KEY_1"] == "http.https://github.com/.extraheader"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_1"] == f"AUTHORIZATION: basic {expected_b64}"
+
     def test_ensure_git_ref_available_logs_warning_and_redacts_token_on_failure(self, mocker, monkeypatch, capsys):
         import base64
 

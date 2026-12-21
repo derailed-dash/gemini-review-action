@@ -247,11 +247,16 @@ def ensure_git_ref_available(ref: str, *, timeout: int = 30, github_token: str |
             else "https://github.com"
         )
         basic_auth = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        existing_count = 0
+        try:
+            existing_count = max(0, int(fetch_env.get("GIT_CONFIG_COUNT", "0")))
+        except ValueError:
+            existing_count = 0
         fetch_env.update(
             {
-                "GIT_CONFIG_COUNT": "1",
-                "GIT_CONFIG_KEY_0": f"http.{server_url}/.extraheader",
-                "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic_auth}",
+                "GIT_CONFIG_COUNT": str(existing_count + 1),
+                f"GIT_CONFIG_KEY_{existing_count}": f"http.{server_url}/.extraheader",
+                f"GIT_CONFIG_VALUE_{existing_count}": f"AUTHORIZATION: basic {basic_auth}",
             }
         )
 
