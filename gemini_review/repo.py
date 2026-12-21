@@ -67,7 +67,8 @@ def is_text_file(filename: str) -> bool:
         # Test snapshots
         ".snap",
         ".snapshot",
-        # Data & ML artifacts
+        # Data, notebooks & ML artifacts
+        ".ipynb",
         ".parquet",
         ".arrow",
         ".h5",

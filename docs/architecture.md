@@ -53,14 +53,14 @@ The PR review workflow is designed to retrieve PR details, collect local codebas
 To provide Gemini with project-wide awareness without duplicating payload or breaking prefix caches, `gemini_pr_review.py` builds repository context first (`build_codebase_context()`, passing `base_sha` and separating `codebase_multimodal_parts` from `dynamic_multimodal_parts`) and forwards `baseline_included_files` into `build_pr_diff_prompt()`:
 
 * **`context_mode` Routing (`auto | full | sparse | diff_only`)**:
-  - `'auto'` (default): Uses Invariant Baseline Full Context Mode when baseline text files fit within `max_context_bytes` (default 1.5 MB), falling back to Working-Tree Full Context Mode if `base_sha` is unavailable, or Sparse Context Mode above `max_context_bytes`.
+  - `'auto'` (default): Uses Invariant Baseline Full Context Mode when baseline text files fit within `max_context_bytes` (default 1 MB; repos above ~1 MB graduate to Sparse/Dynamic mode to avoid costly ~450k-token uncached cold/implicit-miss runs, and `.ipynb` notebooks are excluded from background text context), falling back to Working-Tree Full Context Mode if `base_sha` is unavailable, or Sparse Context Mode above `max_context_bytes`.
   - `'full'` / `'sparse'` / `'diff_only'`: Explicitly forces Full Context, Sparse Context, or Diff-Only (skipping repository file enumeration while still preserving optional `extra_context_files` and PR-diff Markdown images).
 * **Per-File Content Truncation, Aggregate Water-Fill Cap (`max_diff_full_file_bytes`), and Prompt Budget Escalation**: Individual modified file contents are capped at 128 KB (`max_file_bytes`) with a loud truncation marker. Newly added/removed files and modified files already covered by `baseline_included_files` omit duplicate `Full Current File Content` blocks. Remaining modified full-file attachments respect the aggregate `max_diff_full_file_bytes` ceiling (default 256 KB, `0` disables) via `compute_waterfill_cap()`, while diff patches remain untouched unless the multi-stage window backstop triggers.
-* **Invariant Baseline Full Context Mode (≤ 1.5 MB at `base_sha`)**:
+* **Invariant Baseline Full Context Mode (≤ 1 MB at `base_sha`)**:
   Ensures `base_sha^{tree}` is locally available via `ensure_git_ref_available()`, lists tracked blobs with `list_git_tree_files()` (excluding only `context_exclude_patterns`, intentionally retaining PR-changed files at their `base_sha` state), and reads all text payloads in a single binary `git cat-file --batch` call (`read_git_tree_texts()`). Static baseline Markdown images are read from `base_sha` (`get_git_blob()`) into the prefix, while newly added PR-diff Markdown images go into the dynamic tail.
-* **Working-Tree Full Context Mode Fallback (≤ 1.5 MB without `base_sha`)**:
+* **Working-Tree Full Context Mode Fallback (≤ 1 MB without `base_sha`)**:
   If `base_sha` is absent (e.g. dry-run) or unreachable, reads working-tree text files via `get_all_repo_files()` and `get_file_content()` under `=== Repository Context (Full Codebase) ===`.
-* **Sparse Context Mode (> 1.5 MB)**:
+* **Sparse Context Mode (> 1 MB)**:
   If the repository exceeds the threshold (or `context_mode: 'sparse'` is set), the action activates Sparse Context Mode:
   1. **Visual Directory File Tree:** Generates a structured representation of the codebase using `generate_file_tree()`.
   2. **Core Manifests & Documentation:** Reads full contents of key configuration and root documentation files matching `core_file_patterns` (e.g. `README*`, `CONTRIBUTING*`, `ARCHITECTURE*`, `GEMINI.md`, `package.json`, `go.mod`, `pyproject.toml`) via `is_core_file()`, up to a configurable `max_core_context_bytes` budget (default 500 KB).
@@ -223,7 +223,7 @@ description = "Reviews a pull request using Google Gemini"
 prompt = "..."
 
 # Codebase Context Configuration (Optional)
-max_context_bytes = 1536000  # Size threshold in bytes to trigger Sparse Mode (default: 1.5 MB)
+max_context_bytes = 1048576  # Size threshold in bytes to trigger Sparse Mode (default: 1 MB)
 max_core_context_bytes = 500000  # Max bytes for static core docs/manifests in Sparse Mode (default: 500 KB)
 core_file_patterns = [
     "*.md",
