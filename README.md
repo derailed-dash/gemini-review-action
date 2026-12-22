@@ -260,8 +260,10 @@ name: "🔎 Dazbo's Gemini Code Review"
 
 on:
   pull_request:
+    types: [opened, ready_for_review, reopened]
     branches:
       - main
+    # Optional: add `synchronize` above to auto-re-review on every push (each run is billed)
     # Optional: restrict trigger paths (supports inclusions & exclusions)
     # paths:
     #   - 'src/**'

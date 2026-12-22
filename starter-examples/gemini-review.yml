@@ -2,8 +2,10 @@ name: "🔎 Dazbo's Gemini Code Review"
 
 on:
   pull_request:
+    types: [opened, ready_for_review, reopened]
     branches:
       - main
+    # Optional: add `synchronize` above to auto-re-review on every push (each run is billed)
     # Optional: restrict trigger paths (supports inclusions & exclusions)
     # paths:
     #   - 'src/**'
@@ -25,8 +27,10 @@ jobs:
       )
     runs-on: ubuntu-latest
 
-    # Re-reviewing on every push is the point, but a burst of pushes should not mean a burst of
-    # reviews. Each one is a full billed call.
+    # By default, automatic reviews run on PR open/ready/reopen only (`synchronize` is excluded so
+    # follow-up pushes don't incur extra billed runs; comment `/gemini-review` for another round).
+    # Keep job-level concurrency so a burst of comments or manual `/gemini-review` runs never runs
+    # two reviews on the same PR at once.
     #
     # This MUST sit on the job, not on the workflow. At workflow level the group is evaluated when
     # the run is QUEUED, before any job `if` is considered, and an `issue_comment` payload has no
