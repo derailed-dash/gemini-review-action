@@ -770,3 +770,39 @@ def test_post_review_sanitises_preflight_markdown_and_none_tokens(mocker):
     assert "(overridden)" in body
     assert "dev docs recommended" in body
     assert "`weird/skill'name`" in body
+
+
+def test_post_review_renders_dev_docs_disabled_state(mocker):
+    """post_review renders 'dev docs disabled' when dev_knowledge_available is explicitly False."""
+    from gemini_review.github import post_review
+    from gemini_review.schemas import ReviewResult
+
+    mock_post = mocker.patch("requests.post")
+    mock_post.return_value = mocker.Mock(status_code=200)
+
+    review = ReviewResult(summary="OK", general_feedback=[], comments=[])
+    post_review(
+        "owner/repo",
+        42,
+        "head_sha",
+        review,
+        {"Authorization": "token abc"},
+        usage_metadata={
+            "model": "gemini-helium",
+            "fresh_tokens": 100,
+            "cached_tokens": 0,
+            "candidates_tokens": 10,
+            "preflight_router_input_tokens": 250,
+            "preflight_routing": {
+                "complexity": "standard",
+                "thinking_level": "medium",
+                "thinking_overridden": True,
+                "dev_knowledge_available": False,
+                "include_dev_knowledge": False,
+                "matched_skills": [],
+            },
+            "total_tokens": 360,
+        },
+    )
+    body = mock_post.call_args[1]["json"]["body"]
+    assert "dev docs disabled" in body

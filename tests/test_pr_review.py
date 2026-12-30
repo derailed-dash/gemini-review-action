@@ -3163,6 +3163,66 @@ def test_main_dev_knowledge_omits_tools_and_turn2_hint_when_unavailable(mocker, 
     assert "Pre-Flight Routing Hint" not in contents[2].parts[0].text
 
 
+def test_main_unset_thinking_level_defaults_to_medium_with_preflight_turn2_routing(mocker, capsys):
+    """Unset or empty GEMINI_THINKING_LEVEL defaults to fixed 'medium' while still running Turn 2 skill/docs routing."""
+    from gemini_pr_review import main
+    from gemini_review.preflight import PreflightRoutingResult, PreflightSkillMatch
+
+    for extra_env in ({}, {"GEMINI_THINKING_LEVEL": ""}):
+        mock_client, _ = _setup_dry_run_main(
+            mocker,
+            {
+                "GEMINI_MODEL": "gemini-helium",
+                "GEMINI_ENABLE_PREFLIGHT_ROUTER": "true",
+                **extra_env,
+            },
+            clear_env=True,
+        )
+        mocker.patch("gemini_review.get_google_auth_headers", return_value={"X-Goog-Api-Key": "dk-test-key"})
+        mocker.patch(
+            "gemini_review.discover_available_skills",
+            return_value=[{"id": "builtin:s1/SKILL.md", "name": "skill-one", "description": "Matched skill"}],
+        )
+        mocker.patch("gemini_review.read_skill_instructions", return_value="PRELOADED_MEDIUM_SKILL")
+        mocker.patch(
+            "gemini_review.run_preflight_router",
+            return_value=PreflightRoutingResult(
+                complexity="trivial",
+                complexity_confidence=0.95,
+                risk_flags={},
+                triggered_risk_flags=[],
+                upward_fallback_applied=False,
+                thinking_level="low",
+                include_dev_knowledge=False,
+                dev_docs_probability=0.03,
+                matched_skills=[
+                    PreflightSkillMatch(
+                        id="builtin:s1/SKILL.md",
+                        name="skill-one",
+                        description="Matched skill",
+                        probability=0.92,
+                    )
+                ],
+                input_tokens=300,
+                total_tokens=300,
+                cost_usd=0.00003,
+                elapsed_ms=100.0,
+            ),
+        )
+
+        main()
+
+        call_kwargs = mock_client.models.generate_content.call_args.kwargs
+        gen_cfg = call_kwargs["config"]
+        contents = call_kwargs["contents"]
+
+        assert gen_cfg.thinking_config == types.ThinkingConfig(thinking_level=types.ThinkingLevel.MEDIUM)
+        assert "PRELOADED_MEDIUM_SKILL" in contents[2].parts[0].text
+        assert "### Pre-Flight Routing Hint:" in contents[2].parts[0].text
+        stderr_out = capsys.readouterr().err
+        assert "thinking_level='medium' overrides routed 'low'" in stderr_out
+
+
 def test_main_explicit_thinking_level_overrides_preflight_router(mocker):
     """Explicit GEMINI_THINKING_LEVEL overrides the router's thinking choice while keeping skill/tool routing."""
     from gemini_pr_review import main

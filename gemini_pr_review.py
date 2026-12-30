@@ -255,7 +255,7 @@ def main():
     )
 
     raw_thinking_level = gr.get_thinking_level(config)
-    thinking_is_auto = (not raw_thinking_level) or (raw_thinking_level.lower() == "auto")
+    thinking_is_auto = raw_thinking_level.lower() == "auto"
     preflight_result = None
     preloaded_skills_section = ""
     injected_skill_names: list[str] = []
@@ -289,8 +289,8 @@ def main():
                 injected_skill_names = [s.name for s in injected_skills]
             if not thinking_is_auto and preflight_result.thinking_level != raw_thinking_level.lower():
                 print(
-                    f"Pre-flight router: explicit thinking_level='{raw_thinking_level}' overrides "
-                    f"routed '{preflight_result.thinking_level}'.",
+                    f"Pre-flight router: fixed thinking_level='{raw_thinking_level}' overrides "
+                    f"routed '{preflight_result.thinking_level}' (Turn 2 skill/docs routing remains active).",
                     file=sys.stderr,
                 )
 

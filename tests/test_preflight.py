@@ -649,7 +649,7 @@ def test_main_followup_round_caps_routed_high_thinking_but_respects_explicit_ove
     monkeypatch.setenv("GEMINI_ENABLE_PREFLIGHT_ROUTER", "true")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-helium")
     monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
-    monkeypatch.delenv("GEMINI_THINKING_LEVEL", raising=False)
+    monkeypatch.setenv("GEMINI_THINKING_LEVEL", "auto")
 
     mocker.patch(
         "gemini_review.get_pr_files",
