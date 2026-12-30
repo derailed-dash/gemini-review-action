@@ -235,6 +235,7 @@ def build_codebase_context(
     excluded_files: list[str] | None = None,
     base_sha: str | None = None,
     dynamic_multimodal_parts: list[Any] | None = None,
+    dynamic_context_parts: list[str] | None = None,
     visual_diff_files: Sequence[str | dict[str, Any]] | None = None,
     service_tier: str = "standard",
     service_tier_fallback: bool = True,
@@ -429,14 +430,15 @@ def build_codebase_context(
             _attach_extra_files()
         return "\n".join(prompt_parts)
 
-    # Attempt invariant base_sha baseline Full Context Mode before working-tree enumeration so
-    # multiple PRs and successive commits share a byte-identical prefix.
+    # Attempt invariant base_sha baseline context (Full or Sparse) before working-tree enumeration
+    # so multiple PRs and successive commits share a byte-identical Turn 0 prefix.
     can_try_baseline = (
         bool(base_sha)
-        and context_mode in ("auto", "full")
+        and context_mode in ("auto", "full", "sparse")
         and (fn_get_all_repo_files is get_all_repo_files or fn_list_git_tree_files is not list_git_tree_files)
     )
     force_sparse_from_baseline_limit = False
+    sparse_baseline_entries: list[tuple[str, int]] | None = None
     if can_try_baseline and base_sha:
         if fn_ensure_git_ref_available(base_sha):
             tree_entries = fn_list_git_tree_files(base_sha)
@@ -446,7 +448,11 @@ def build_codebase_context(
                 if fn_is_text_file(path) and not matches_exclude_patterns(path, context_exclude_patterns)
             ]
             baseline_total_size = sum(size for _, size in baseline_entries)
-            if baseline_entries and (context_mode == "full" or baseline_total_size <= max_context_bytes):
+            if (
+                context_mode in ("auto", "full")
+                and baseline_entries
+                and (context_mode == "full" or baseline_total_size <= max_context_bytes)
+            ):
                 print(
                     f"Codebase context: running in Invariant Baseline Full Context Mode "
                     f"({len(baseline_entries)} files, {baseline_total_size:,} bytes at base ref).",
@@ -488,17 +494,19 @@ def build_codebase_context(
                     context_telemetry["baseline_included"] = True
                     context_telemetry["baseline_included_files"] = included_baseline_files
                 return "\n".join(prompt_parts)
-            elif baseline_entries and context_mode == "auto":
-                # Baseline exceeds max_context_bytes: switch directly to Sparse Context Mode rather
-                # than letting Working-Tree fallback subtract PR-modified files and accidentally enter
-                # cache-busting Working-Tree Full Context Mode.
-                force_sparse_from_baseline_limit = True
-                print(
-                    f"Codebase context: baseline size ({baseline_total_size:,} bytes across "
-                    f"{len(baseline_entries)} files) exceeds max_context_bytes ({max_context_bytes:,} bytes); "
-                    "switching directly to Sparse Context Mode.",
-                    file=sys.stderr,
-                )
+            elif baseline_entries:
+                sparse_baseline_entries = baseline_entries
+                if context_mode == "auto":
+                    # Baseline exceeds max_context_bytes: switch directly to Sparse Context Mode rather
+                    # than letting Working-Tree fallback subtract PR-modified files and accidentally enter
+                    # cache-busting Working-Tree Full Context Mode.
+                    force_sparse_from_baseline_limit = True
+                    print(
+                        f"Codebase context: baseline size ({baseline_total_size:,} bytes across "
+                        f"{len(baseline_entries)} files) exceeds max_context_bytes ({max_context_bytes:,} bytes); "
+                        "switching directly to Sparse Context Mode.",
+                        file=sys.stderr,
+                    )
         else:
             print(
                 f"Warning: Baseline ref '{base_sha[:12]}' is unavailable; falling back to "
@@ -575,7 +583,7 @@ def build_codebase_context(
         and not matches_exclude_patterns(f, context_exclude_patterns)
     ]
 
-    if not other_files and not extra_files:
+    if not other_files and not extra_files and not sparse_baseline_entries:
         return ""
 
     total_size = 0
@@ -620,31 +628,44 @@ def build_codebase_context(
         if extra_files:
             _attach_extra_files()
     else:
+        use_sparse_baseline = bool(sparse_baseline_entries and base_sha)
         if context_telemetry is not None and isinstance(context_telemetry, dict):
             context_telemetry["context_mode"] = "sparse"
-            context_telemetry["baseline_included"] = False
-        print(
-            "Codebase context: running in Sparse Context Mode (attaching file tree, core manifests,"
-            " and dynamic context).",
-            file=sys.stderr,
-        )
+            context_telemetry["baseline_included"] = use_sparse_baseline
+        if use_sparse_baseline:
+            print(
+                "Codebase context: running in Invariant Baseline Sparse Context Mode "
+                "(base_sha file tree & core docs in Turn 0; dynamic context in Turn 2).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "Codebase context: running in Sparse Context Mode (attaching file tree, core manifests,"
+                " and dynamic context).",
+                file=sys.stderr,
+            )
         prompt_parts.append("=== Repository Context (Large Codebase) ===")
         prompt_parts.append(
             "Because this codebase is large, we have included the project file structure and key"
             " configuration/documentation files for context:\n"
         )
 
-        visible_repo_files = {
-            f for f in all_files if fn_is_text_file(f) and not matches_exclude_patterns(f, context_exclude_patterns)
-        }
-        full_tree_files = list(pr_filenames.union(visible_repo_files))
-        file_tree = fn_generate_file_tree(full_tree_files)
+        if use_sparse_baseline and sparse_baseline_entries:
+            baseline_paths = [p for p, _ in sparse_baseline_entries]
+            file_tree = fn_generate_file_tree(baseline_paths)
+        else:
+            visible_repo_files = {
+                f for f in all_files if fn_is_text_file(f) and not matches_exclude_patterns(f, context_exclude_patterns)
+            }
+            full_tree_files = list(pr_filenames.union(visible_repo_files))
+            file_tree = fn_generate_file_tree(full_tree_files)
         prompt_parts.append("--- Repository File Structure ---")
         prompt_parts.append(file_tree)
         prompt_parts.append("---------------------------------\n")
 
         prompt_parts.append("--- Key Configuration and Documentation Files ---")
-        core_files_included = []
+        core_files_included: list[str] = []
+        included_sparse_baseline_files: set[str] = set()
         core_capped: list[str] = []
         core_bytes_used = 0
 
@@ -667,32 +688,71 @@ def build_codebase_context(
                     return (idx, norm_p)
             return (len(priority_core_patterns), norm_p)
 
-        candidate_core_files = sorted([f for f in other_files if fn_is_core_file(f, core_patterns)], key=_core_sort_key)
-        for f in candidate_core_files:
-            try:
-                f_size = os.path.getsize(f)
-            except Exception:
-                f_size = 0
-            if core_bytes_used + f_size <= max_core_context_bytes:
-                content = fn_get_file_content(f)
+        if use_sparse_baseline and sparse_baseline_entries and base_sha:
+            baseline_size_map = dict(sparse_baseline_entries)
+            candidate_core_files = sorted(
+                [p for p, _ in sparse_baseline_entries if fn_is_core_file(p, core_patterns)],
+                key=_core_sort_key,
+            )
+            selected_core_paths: list[str] = []
+            for f in candidate_core_files:
+                f_size = baseline_size_map.get(f, 0)
+                if core_bytes_used + f_size <= max_core_context_bytes:
+                    selected_core_paths.append(f)
+                    core_bytes_used += min(f_size, file_byte_limit)
+                else:
+                    print(
+                        f"Codebase context: skipping core file '{f}' (exceeds max_core_context_bytes limit of"
+                        f" {max_core_context_bytes} bytes).",
+                        file=sys.stderr,
+                    )
+            core_texts = fn_read_git_tree_texts(base_sha, selected_core_paths) if selected_core_paths else {}
+            for f in selected_core_paths:
+                content = core_texts.get(f)
                 if content:
                     content, was_capped = cap_file_content(content, f, file_byte_limit)
                     if was_capped:
                         core_capped.append(f)
-                        f_size = min(f_size, file_byte_limit)
                     prompt_parts.append(f"--- File: {f} ---")
                     prompt_parts.append(content)
                     prompt_parts.append("-----------------\n")
                     core_files_included.append(f)
-                    core_bytes_used += f_size
+                    included_sparse_baseline_files.add(_normalise_relative_posix(f))
                     if f.lower().endswith((".md", ".markdown")) and _should_attach_background_md_images(attach_mode, f):
-                        _attach_markdown_images(content, f)
-            else:
-                print(
-                    f"Codebase context: skipping core file '{f}' (exceeds max_core_context_bytes limit of"
-                    f" {max_core_context_bytes} bytes).",
-                    file=sys.stderr,
-                )
+                        _attach_markdown_images(content, f, target_parts=multimodal_parts, git_ref=base_sha)
+            if context_telemetry is not None and isinstance(context_telemetry, dict):
+                context_telemetry["baseline_included_files"] = included_sparse_baseline_files
+        else:
+            candidate_core_files = sorted(
+                [f for f in other_files if fn_is_core_file(f, core_patterns)], key=_core_sort_key
+            )
+            for f in candidate_core_files:
+                try:
+                    f_size = os.path.getsize(f)
+                except Exception:
+                    f_size = 0
+                if core_bytes_used + f_size <= max_core_context_bytes:
+                    content = fn_get_file_content(f)
+                    if content:
+                        content, was_capped = cap_file_content(content, f, file_byte_limit)
+                        if was_capped:
+                            core_capped.append(f)
+                            f_size = min(f_size, file_byte_limit)
+                        prompt_parts.append(f"--- File: {f} ---")
+                        prompt_parts.append(content)
+                        prompt_parts.append("-----------------\n")
+                        core_files_included.append(f)
+                        core_bytes_used += f_size
+                        if f.lower().endswith((".md", ".markdown")) and _should_attach_background_md_images(
+                            attach_mode, f
+                        ):
+                            _attach_markdown_images(content, f)
+                else:
+                    print(
+                        f"Codebase context: skipping core file '{f}' (exceeds max_core_context_bytes limit of"
+                        f" {max_core_context_bytes} bytes).",
+                        file=sys.stderr,
+                    )
         report_capped(core_capped, file_byte_limit)
         if core_files_included:
             print(
@@ -713,7 +773,8 @@ def build_codebase_context(
             _attach_extra_files()
         else:
             # Dynamic context selection via model
-            dynamic_candidates = [f for f in other_files if f not in core_files_included]
+            included_core_norm = {_normalise_relative_posix(p) for p in core_files_included}
+            dynamic_candidates = [f for f in other_files if _normalise_relative_posix(f) not in included_core_norm]
             if client and dynamic_candidates:
                 max_candidates = get_max_candidate_files(config)
                 diff_dirs_only = get_context_diff_directories_only(config)
@@ -778,9 +839,15 @@ def build_codebase_context(
 
                     if reasoning:
                         print(f"Dynamic context selection reasoning: {reasoning}", file=sys.stderr)
-                    prompt_parts.append("--- Relevant Codebase Context (Dynamically Selected) ---")
+                    # Route dynamically selected files into Turn 2 (dynamic_context_parts) when provided
+                    # so Turn 0 (file tree + core docs) stays byte-identical across PRs and reruns.
+                    dynamic_target = dynamic_context_parts if dynamic_context_parts is not None else prompt_parts
+                    dynamic_img_target = (
+                        dynamic_multimodal_parts if dynamic_multimodal_parts is not None else multimodal_parts
+                    )
+                    dynamic_target.append("--- Relevant Codebase Context (Dynamically Selected) ---")
                     if reasoning:
-                        prompt_parts.append(f"Selection Rationale: {reasoning}\n")
+                        dynamic_target.append(f"Selection Rationale: {reasoning}\n")
                     dynamic_capped: list[str] = []
                     for sf in selected_files:
                         content = fn_get_file_content(sf)
@@ -788,13 +855,13 @@ def build_codebase_context(
                             content, was_capped = cap_file_content(content, sf, file_byte_limit)
                             if was_capped:
                                 dynamic_capped.append(sf)
-                            prompt_parts.append(f"--- File: {sf} ---")
-                            prompt_parts.append(content)
-                            prompt_parts.append("-----------------\n")
+                            dynamic_target.append(f"--- File: {sf} ---")
+                            dynamic_target.append(content)
+                            dynamic_target.append("-----------------\n")
                             if sf.lower().endswith((".md", ".markdown")) and _should_attach_background_md_images(
                                 attach_mode, sf
                             ):
-                                _attach_markdown_images(content, sf)
+                                _attach_markdown_images(content, sf, target_parts=dynamic_img_target)
                     report_capped(dynamic_capped, file_byte_limit)
 
         prompt_parts.append("==========================================\n")

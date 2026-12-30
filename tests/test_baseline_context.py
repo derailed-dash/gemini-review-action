@@ -574,8 +574,104 @@ def test_auto_mode_switches_directly_to_sparse_when_baseline_exceeds_max_context
     )
 
     assert telemetry["context_mode"] == "sparse"
-    assert telemetry["baseline_included"] is False
+    assert telemetry["baseline_included"] is True
+    assert telemetry["baseline_included_files"] == {"README.md"}
     assert "=== Repository Context (Large Codebase) ===" in ctx
     assert "=== Repository Context (Full Codebase) ===" not in ctx
     stderr_out = capsys.readouterr().err
     assert "exceeds max_context_bytes (800 bytes); switching directly to Sparse Context Mode" in stderr_out
+
+
+def test_sparse_mode_invariant_turn0_across_different_prs_and_dynamic_selections(tmp_path, monkeypatch, mocker):
+    """In Sparse Mode with base_sha, Turn 0 (file tree + core docs) stays byte-identical across PRs.
+
+    PR edits to core docs, newly added files, and differing dynamic context selections must NEVER
+    mutate Turn 0; dynamically selected files are routed into dynamic_context_parts (Turn 2).
+    """
+    import json
+
+    from gemini_review.context import build_codebase_context
+
+    repo, base_sha = _init_temp_repo(
+        tmp_path,
+        {
+            "README.md": "BASE_README_" + ("R" * 200),
+            "AGENTS.md": "BASE_AGENTS_" + ("A" * 150),
+            "src/a.py": "BASE_A_" + ("a" * 400),
+            "src/b.py": "BASE_B_" + ("b" * 400),
+            "src/c.py": "BASE_C_" + ("c" * 400),
+        },
+    )
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GEMINI_CONTEXT_MODE", "auto")
+    monkeypatch.setenv("GEMINI_MAX_CONTEXT_BYTES", "800")
+
+    mock_client = mocker.MagicMock()
+
+    # PR 1: edits README.md (a core doc) and src/a.py; dynamic selection picks src/b.py
+    (repo / "README.md").write_text("HEAD_EDITED_README_PR1", encoding="utf-8")
+    (repo / "src/a.py").write_text("HEAD_EDITED_A_PR1", encoding="utf-8")
+    mock_client.models.generate_content.return_value = mocker.Mock(
+        text=json.dumps({"selected_files": ["src/b.py"], "reasoning": "PR1 needs src/b.py"}),
+        usage_metadata=None,
+    )
+    dyn_1: list[str] = []
+    tel_1: dict = {}
+    ctx_1 = build_codebase_context(
+        [
+            {"filename": "README.md", "status": "modified", "patch": "+HEAD_EDITED_README_PR1"},
+            {"filename": "src/a.py", "status": "modified", "patch": "+HEAD_EDITED_A_PR1"},
+        ],
+        {},
+        client=mock_client,
+        model="gemini-helium",
+        base_sha=base_sha,
+        context_telemetry=tel_1,
+        dynamic_context_parts=dyn_1,
+    )
+
+    # PR 2: adds src/new_file.py and edits src/b.py; dynamic selection picks src/c.py
+    (repo / "src/new_file.py").write_text("NEW_FILE_PR2", encoding="utf-8")
+    (repo / "src/b.py").write_text("HEAD_EDITED_B_PR2", encoding="utf-8")
+    mock_client.models.generate_content.return_value = mocker.Mock(
+        text=json.dumps({"selected_files": ["src/c.py"], "reasoning": "PR2 needs src/c.py"}),
+        usage_metadata=None,
+    )
+    dyn_2: list[str] = []
+    tel_2: dict = {}
+    ctx_2 = build_codebase_context(
+        [
+            {"filename": "src/new_file.py", "status": "added", "patch": "+NEW_FILE_PR2"},
+            {"filename": "src/b.py", "status": "modified", "patch": "+HEAD_EDITED_B_PR2"},
+        ],
+        {},
+        client=mock_client,
+        model="gemini-helium",
+        base_sha=base_sha,
+        context_telemetry=tel_2,
+        dynamic_context_parts=dyn_2,
+    )
+
+    # Turn 0 MUST be byte-identical across both PRs
+    assert ctx_1 == ctx_2
+    assert "BASE_README_" in ctx_1
+    assert "BASE_AGENTS_" in ctx_1
+    assert "HEAD_EDITED_README_PR1" not in ctx_1
+    assert "src/new_file.py" not in ctx_1
+    assert "Dynamically Selected" not in ctx_1
+    assert "BASE_B_" not in ctx_1
+    assert "BASE_C_" not in ctx_1
+
+    # Dynamically selected files live strictly in dynamic_context_parts (Turn 2)
+    dyn_1_text = "\n".join(dyn_1)
+    dyn_2_text = "\n".join(dyn_2)
+    assert "Dynamically Selected" in dyn_1_text
+    assert "BASE_B_" in dyn_1_text
+    assert "Dynamically Selected" in dyn_2_text
+    assert "BASE_C_" in dyn_2_text
+
+    # Core baseline files are recorded for Full Current File Content deduplication
+    assert tel_1["context_mode"] == "sparse"
+    assert tel_1["baseline_included"] is True
+    assert tel_1["baseline_included_files"] == {"README.md", "AGENTS.md"}
+    assert tel_2["baseline_included_files"] == {"README.md", "AGENTS.md"}

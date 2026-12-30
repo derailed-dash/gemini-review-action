@@ -367,6 +367,8 @@ def main():
             head_sha=head_sha,
         )
 
+    dynamic_context_sections: list[str] = []
+
     def _assemble_dynamic_prompt(pr_diff: str) -> str:
         sections: list[str] = []
         # Keep dynamic PR metadata in the mutable Turn 2 tail rather than system_instruction so
@@ -382,6 +384,9 @@ def main():
         if preloaded_skills_section:
             # Injected strictly in Turn 2 (after invariant Turn 0 baseline) to preserve prefix caching.
             sections.append(preloaded_skills_section)
+        if dynamic_context_sections:
+            # Sparse Mode dynamically selected files live strictly in Turn 2 so Turn 0 stays invariant.
+            sections.append("\n".join(dynamic_context_sections))
         if pr_diff:
             sections.append(pr_diff)
         if visual_diff_summary:
@@ -407,6 +412,8 @@ def main():
         ctx_kwargs["base_sha"] = base_sha
     if accepts_var_kw or "dynamic_multimodal_parts" in ctx_params:
         ctx_kwargs["dynamic_multimodal_parts"] = dynamic_md_parts
+    if accepts_var_kw or "dynamic_context_parts" in ctx_params:
+        ctx_kwargs["dynamic_context_parts"] = dynamic_context_sections
     if image_files and (accepts_var_kw or "visual_diff_files" in ctx_params):
         max_visual_images = gr.get_max_multimodal_images(config)
         visual_candidates = image_files[:max_visual_images] if max_visual_images > 0 else []
@@ -485,9 +492,11 @@ def main():
         )
         codebase_context = ""
         codebase_multimodal_parts = []
+        if dynamic_context_sections:
+            dynamic_context_sections.clear()
         if baseline_included_files:
             pr_diff_prompt = gr.build_pr_diff_prompt(text_files, config, **diff_base_kwargs)
-            dynamic_pr_prompt = _assemble_dynamic_prompt(pr_diff_prompt)
+        dynamic_pr_prompt = _assemble_dynamic_prompt(pr_diff_prompt)
         contents_to_send = _assemble_direct_contents(
             codebase_context, codebase_multimodal_parts, dynamic_pr_prompt, tail_visual_parts
         )
