@@ -107,9 +107,12 @@ class TestGitBaselineTreeHelpers:
         assert captured_cmds[1] == ["git", "fetch", "--no-tags", "--depth=1", "origin", "deadbeef1234"]
         assert captured_envs[1] is not None
         assert captured_envs[1]["GIT_TERMINAL_PROMPT"] == "0"
-        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "1"
+        # Empty reset entry clears persisted actions/checkout extraheader (prevents HTTP 400 duplicate Authorization)
+        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "2"
         assert captured_envs[1]["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
-        assert captured_envs[1]["GIT_CONFIG_VALUE_0"] == f"AUTHORIZATION: basic {expected_b64}"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_0"] == ""
+        assert captured_envs[1]["GIT_CONFIG_KEY_1"] == "http.https://github.com/.extraheader"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_1"] == f"AUTHORIZATION: basic {expected_b64}"
 
     def test_ensure_git_ref_available_appends_to_existing_git_config_count(self, mocker, monkeypatch):
         import base64
@@ -138,11 +141,13 @@ class TestGitBaselineTreeHelpers:
         mocker.patch("gemini_review.repo.subprocess.run", side_effect=_fake_run)
         assert ensure_git_ref_available("deadbeef1234", timeout=15) is True
         assert captured_envs[1] is not None
-        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "2"
+        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "3"
         assert captured_envs[1]["GIT_CONFIG_KEY_0"] == "core.autocrlf"
         assert captured_envs[1]["GIT_CONFIG_VALUE_0"] == "false"
         assert captured_envs[1]["GIT_CONFIG_KEY_1"] == "http.https://github.com/.extraheader"
-        assert captured_envs[1]["GIT_CONFIG_VALUE_1"] == f"AUTHORIZATION: basic {expected_b64}"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_1"] == ""
+        assert captured_envs[1]["GIT_CONFIG_KEY_2"] == "http.https://github.com/.extraheader"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_2"] == f"AUTHORIZATION: basic {expected_b64}"
 
     def test_ensure_git_ref_available_logs_warning_and_redacts_token_on_failure(self, mocker, monkeypatch, capsys):
         import base64

@@ -60,7 +60,7 @@ See the supporting blog post about this action [here](https://medium.com/google-
 - **Multimodal Context, Visual PR Diffing & Triage Screenshots**: Inspects repository visual assets, issue screenshots, and documents (PNG, JPEG, WebP, GIF, SVG, PDF). Local images referenced in Markdown docs and remote screenshots embedded in issues (`github.com/user-attachments/assets/...`, `githubusercontent.com/...`) are automatically extracted and attached with tiered per-part `media_resolution` (`medium` for context/PDFs/triage to cut vision tokens by 50%; `high` for active visual diffs). When PRs modify or rename images, Gemini performs side-by-side visual diffing between baseline and updated versions to catch visual regressions and layout issues. Includes in-memory SVG-to-PNG rasterisation (`resvg-py`) and intelligent deterministic downscaling (Pillow) to minimise token consumption and latency.
 - **Hybrid Codebase Context**: Automatically includes codebase context based on the overall size of the codebase. If the codebase isn't huge, the entire repo is loaded into context; but if it is huge, the agent reads the overall directory tree and judiciously includes a subset of the repo. (Note that it always reads markdown files, dependency files, packaging files, etc.)
 - **Interactive Suggestions**: Formats code recommendations inside native GitHub ` ```suggestion ` blocks for one-click merge applications.
-- **Triggers**: The action triggers automatically in response to PR events. It can also be triggered by posting a comment in the PR starting with `/gemini-review`.
+- **Triggers**: By default, the action triggers automatically when a PR is `opened`, `ready_for_review`, or `reopened` (not on every push, to avoid extra billed runs). Run follow-on reviews manually at any time by commenting `/gemini-review` on the PR, or opt in to automatic re-reviews on every push by adding `synchronize` to `pull_request.types`.
 - **Fast-Execution Composite Action**: Avoids containerisation build/pull latency (no slow `docker build` on every execution) by running as a native composite action.
 - **Cross-Platform Support**: Runs natively on Linux, macOS, and Windows runners (both GitHub-hosted and self-hosted).
 - **Modern SDK Execution**: Leverages the modern Google GenAI SDK (`google-genai`).
@@ -284,6 +284,9 @@ jobs:
         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
       )
     runs-on: ubuntu-latest
+    concurrency:
+      group: gemini-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: write
@@ -305,6 +308,7 @@ jobs:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           gemini_model: 'gemini-helium'
+          thinking_level: 'medium'           # Cache-friendly default (keeps PRs on one repo cache); set 'auto' for dynamic routing on high-volume, small, or risk-sensitive repos
           language: 'English (UK)'           # Optional (e.g. English (UK), French, Spanish)
           # persona: 'straight'                # Optional: straight (default), dazbo, palpatine, rick
           # timeout: '60'                     # Optional API timeout in seconds
@@ -401,12 +405,13 @@ You can define exclusions in two ways:
 > [!NOTE]
 > Regardless of your workflow's `paths` trigger, the underlying Python script automatically filters out binary, locked, and encrypted files (such as `.png`, `.enc`, `package-lock.json`, and `uv.lock`) before sending the code context to Google Gemini.
 
-#### Triggering Reviews via Comments
+#### Triggering Follow-On Reviews (Manual vs Automatic)
 
-If the workflow is configured to allow triggering via comments (e.g. with the `issue_comment` trigger as shown in the example above), you can trigger a code review manually at any time by posting a comment on the Pull Request:
+By default, the starter workflow only triggers automatically on `opened`, `ready_for_review`, and `reopened` (`synchronize` is omitted so follow-on commits do not incur unexpected billed runs):
 
-* Simply comment `/gemini-review` on the PR.
-* **Security & Access Control:** To prevent unauthorised runs and control costs, the action will only trigger if the commenter is an `OWNER`, `MEMBER`, or `COLLABORATOR` of the repository.
+* **Manual follow-on reviews (default):** Comment `/gemini-review` on the PR whenever you are ready for another review round after pushing fixes.
+* **Automatic follow-on reviews (opt-in):** Add `synchronize` to `on.pull_request.types` (`[opened, synchronize, ready_for_review, reopened]`) if you want a fresh review automatically on every push. Keep `skip_inline_suggestions: 'true'` (default) so accepting GitHub UI inline suggestions does not trigger redundant runs.
+* **Security & Access Control:** To prevent unauthorised runs and control costs, `/gemini-review` comments only trigger if the commenter is an `OWNER`, `MEMBER`, or `COLLABORATOR` of the repository.
 
 ### Issues Triage Action Definition
 
