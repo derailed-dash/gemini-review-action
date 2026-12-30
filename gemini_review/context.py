@@ -699,7 +699,7 @@ def build_codebase_context(
                 f_size = baseline_size_map.get(f, 0)
                 if core_bytes_used + f_size <= max_core_context_bytes:
                     selected_core_paths.append(f)
-                    core_bytes_used += min(f_size, file_byte_limit)
+                    core_bytes_used += min(f_size, file_byte_limit) if file_byte_limit > 0 else f_size
                 else:
                     print(
                         f"Codebase context: skipping core file '{f}' (exceeds max_core_context_bytes limit of"
