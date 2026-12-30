@@ -247,7 +247,7 @@ def main():
     )
 
     # Pre-flight PR router (Wave 2 Decisions API): resolves dynamic thinking_level,
-    # skill matches for Turn 2 injection, and Google Developer Knowledge tool gating.
+    # skill matches for Turn 2 injection, and Google Developer Knowledge Turn 2 hint.
     auth_headers = gr.get_google_auth_headers()
     disable_dev_k = os.environ.get("DISABLE_DEVELOPER_KNOWLEDGE", "false").lower() == "true"
     dev_knowledge_available = bool(
@@ -259,7 +259,6 @@ def main():
     preflight_result = None
     preloaded_skills_section = ""
     injected_skill_names: list[str] = []
-    has_dev_knowledge = dev_knowledge_available
 
     if gr.get_enable_preflight_router(config):
         if use_vertexai and not gr.is_decisions_supported_on_vertexai(location):
@@ -282,8 +281,6 @@ def main():
                 vertex_location=location if use_vertexai else None,
             )
         if preflight_result is not None:
-            if not preflight_result.include_dev_knowledge:
-                has_dev_knowledge = False
             if preflight_result.matched_skills:
                 preloaded_skills_section, injected_skills = gr.format_preloaded_skills_section(
                     preflight_result.matched_skills,
@@ -297,24 +294,29 @@ def main():
                     file=sys.stderr,
                 )
 
-    # Assemble tools list (skill tools always remain registered to preserve prefix cache invariance)
+    # Assemble tools list: keep both skill tools and available Google Developer Knowledge tools
+    # permanently registered (Segments 2 & 3) so implicit prefix caching stays invariant across PRs.
     tools = [gr.list_available_skills, gr.load_skill_instructions]
-    if has_dev_knowledge:
+    if dev_knowledge_available:
         print("Registering Google Developer Knowledge MCP tools...", file=sys.stderr)
         tools.extend([gr.search_google_developer_knowledge, gr.get_google_developer_documents])
-    elif dev_knowledge_available and preflight_result is not None and not preflight_result.include_dev_knowledge:
-        print(
-            "Pre-flight router: gated off Google Developer Knowledge tools (unrelated to Google SDKs/APIs).",
-            file=sys.stderr,
-        )
+        if preflight_result is not None:
+            if not preflight_result.include_dev_knowledge:
+                print(
+                    "Pre-flight router: dev docs hinted off (Turn 2) — tools remain registered "
+                    "for prefix cache invariance.",
+                    file=sys.stderr,
+                )
+            else:
+                print("Pre-flight router: dev docs recommended.", file=sys.stderr)
 
-    # Add tools info to system instruction
+    # Add tools info to system instruction (kept invariant across PRs when dev_knowledge_available is True)
     system_instruction += "\n\n## Tools Availability:"
     system_instruction += (
         "\n- You have workspace skill tools: `list_available_skills` and `load_skill_instructions` to find and load"
         " local project guidelines."
     )
-    if has_dev_knowledge:
+    if dev_knowledge_available:
         system_instruction += (
             "\n- You have Google Developer Knowledge search tools: `search_google_developer_knowledge` and"
             " `get_google_developer_documents` to query official Google APIs, Google Cloud, Firebase, and other"
@@ -371,6 +373,12 @@ def main():
         # system_instruction stays byte-identical across PRs on the same repository (prefix caching).
         if pr_number:
             sections.append(f"### Pull Request Metadata:\n- **Pull Request Number**: #{pr_number}")
+        if dev_knowledge_available and preflight_result is not None and not preflight_result.include_dev_knowledge:
+            sections.append(
+                "### Pre-Flight Routing Hint:\n"
+                "- This PR does not appear to involve Google SDKs or APIs — "
+                "skip Google Developer Knowledge lookups unless clearly needed."
+            )
         if preloaded_skills_section:
             # Injected strictly in Turn 2 (after invariant Turn 0 baseline) to preserve prefix caching.
             sections.append(preloaded_skills_section)
@@ -946,6 +954,7 @@ def main():
                     "thinking_level": thinking_level or "default",
                     "thinking_overridden": not thinking_is_auto,
                     "followup_capped": followup_capped,
+                    "dev_knowledge_available": dev_knowledge_available,
                     "include_dev_knowledge": preflight_result.include_dev_knowledge,
                     "matched_skills": injected_skill_names,
                 }

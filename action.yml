@@ -91,7 +91,7 @@ inputs:
     required: false
     default: ''
   enable_preflight_router:
-    description: 'Run the Decisions API pre-flight PR router (gemini-decision-2) to route thinking_level, pre-inject matched skills into Turn 2, and gate Developer Knowledge tools (Gemini Developer API and Gemini Platform global/us/eu endpoints; skipped on single-region locations).'
+    description: 'Run the Decisions API pre-flight PR router (gemini-decision-2) to route thinking_level, pre-inject matched skills into Turn 2, and emit a Turn 2 Developer Knowledge routing hint while keeping tool declarations cache-invariant (Gemini Developer API and Gemini Platform global/us/eu endpoints; skipped on single-region locations).'
     required: false
     default: 'true'
   preflight_confidence_threshold:

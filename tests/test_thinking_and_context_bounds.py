@@ -730,6 +730,7 @@ def test_post_review_renders_preflight_router_telemetry(mocker):
     assert "| **Pre-Flight Routing** |" in body
     assert "`trivial`" in body
     assert "`low`" in body
+    assert "dev docs hinted off (Turn 2)" in body
     assert "| **Cost (pre-flight router)** |" in body
 
 
@@ -767,4 +768,5 @@ def test_post_review_sanitises_preflight_markdown_and_none_tokens(mocker):
     body = mock_post.call_args[1]["json"]["body"]
     assert "| **Pre-Flight Router Tokens** |" not in body
     assert "(overridden)" in body
+    assert "dev docs recommended" in body
     assert "`weird/skill'name`" in body

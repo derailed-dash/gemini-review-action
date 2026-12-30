@@ -367,7 +367,12 @@ def post_review(
                 if preflight_routing.get("thinking_overridden")
                 else (" (follow-up cap)" if preflight_routing.get("followup_capped") else "")
             )
-            dev_docs_state = "attached" if preflight_routing.get("include_dev_knowledge") else "gated off"
+            if preflight_routing.get("dev_knowledge_available") is False:
+                dev_docs_state = "disabled"
+            elif preflight_routing.get("include_dev_knowledge"):
+                dev_docs_state = "recommended"
+            else:
+                dev_docs_state = "hinted off (Turn 2)"
             skills_list = preflight_routing.get("matched_skills") or []
             if skills_list:
                 cleaned_skills = [f"`{str(s).replace('`', chr(39)).replace('|', '/')}`" for s in skills_list]
