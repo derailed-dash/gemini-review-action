@@ -11,9 +11,10 @@ It bundles three routing concerns into one sub-second ``decisions.create`` reque
    so top deduplicated matches are injected directly into Turn 2 (after static
    ``codebase_context``), eliminating multi-turn discovery round-trips without
    busting Gemini 4's prefix cache.
-3. **Developer Knowledge tool gating**: Determines whether Google Developer
-   Knowledge search tools are needed for the PR, leaving tools attached whenever
-   uncertain.
+3. **Developer Knowledge Turn 2 hint**: Determines whether Google Developer
+   Knowledge search tools are relevant for the PR so Turn 2 can hint the model
+   to skip lookups when confidently unrelated (while keeping tool declarations
+   and ``system_instruction`` invariant for prefix caching).
 """
 
 from __future__ import annotations
@@ -500,7 +501,8 @@ def run_preflight_router(
         if prob is not None:
             risk_flags[risk_id] = prob
 
-    # Safe upward fallback for Dev Knowledge tools: only gate off when confidently false (< 0.5 and <= 1 - threshold)
+    # Safe upward fallback for Dev Knowledge Turn 2 hint: only hint off when confidently false
+    # (< 0.5 and <= 1 - threshold).
     routed_dev_docs = include_dev_knowledge
     dev_docs_prob: float | None = None
     if include_dev_knowledge:
@@ -544,7 +546,7 @@ def run_preflight_router(
     skill_desc = ", ".join(f"{s.name} ({s.probability:.2f})" for s in matched_skills) if matched_skills else "none"
     risk_desc = ", ".join(triggered_risks) if triggered_risks else "none"
     dev_desc = (
-        f"{'attached' if routed_dev_docs else 'gated-off'}"
+        f"{'recommended' if routed_dev_docs else ('hinted-off' if include_dev_knowledge else 'disabled')}"
         f"{f' (P={dev_docs_prob:.2f})' if dev_docs_prob is not None else ''}"
     )
     fallback_note = " [upward-fallback]" if upward_fallback else ""

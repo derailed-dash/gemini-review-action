@@ -247,7 +247,7 @@ def main():
     )
 
     # Pre-flight PR router (Wave 2 Decisions API): resolves dynamic thinking_level,
-    # skill matches for Turn 2 injection, and Google Developer Knowledge tool gating.
+    # skill matches for Turn 2 injection, and Google Developer Knowledge Turn 2 hint.
     auth_headers = gr.get_google_auth_headers()
     disable_dev_k = os.environ.get("DISABLE_DEVELOPER_KNOWLEDGE", "false").lower() == "true"
     dev_knowledge_available = bool(
@@ -255,11 +255,10 @@ def main():
     )
 
     raw_thinking_level = gr.get_thinking_level(config)
-    thinking_is_auto = (not raw_thinking_level) or (raw_thinking_level.lower() == "auto")
+    thinking_is_auto = raw_thinking_level.lower() == "auto"
     preflight_result = None
     preloaded_skills_section = ""
     injected_skill_names: list[str] = []
-    has_dev_knowledge = dev_knowledge_available
 
     if gr.get_enable_preflight_router(config):
         if use_vertexai and not gr.is_decisions_supported_on_vertexai(location):
@@ -282,8 +281,6 @@ def main():
                 vertex_location=location if use_vertexai else None,
             )
         if preflight_result is not None:
-            if not preflight_result.include_dev_knowledge:
-                has_dev_knowledge = False
             if preflight_result.matched_skills:
                 preloaded_skills_section, injected_skills = gr.format_preloaded_skills_section(
                     preflight_result.matched_skills,
@@ -292,29 +289,34 @@ def main():
                 injected_skill_names = [s.name for s in injected_skills]
             if not thinking_is_auto and preflight_result.thinking_level != raw_thinking_level.lower():
                 print(
-                    f"Pre-flight router: explicit thinking_level='{raw_thinking_level}' overrides "
-                    f"routed '{preflight_result.thinking_level}'.",
+                    f"Pre-flight router: fixed thinking_level='{raw_thinking_level}' overrides "
+                    f"routed '{preflight_result.thinking_level}' (Turn 2 skill/docs routing remains active).",
                     file=sys.stderr,
                 )
 
-    # Assemble tools list (skill tools always remain registered to preserve prefix cache invariance)
+    # Assemble tools list: keep both skill tools and available Google Developer Knowledge tools
+    # permanently registered (Segments 2 & 3) so implicit prefix caching stays invariant across PRs.
     tools = [gr.list_available_skills, gr.load_skill_instructions]
-    if has_dev_knowledge:
+    if dev_knowledge_available:
         print("Registering Google Developer Knowledge MCP tools...", file=sys.stderr)
         tools.extend([gr.search_google_developer_knowledge, gr.get_google_developer_documents])
-    elif dev_knowledge_available and preflight_result is not None and not preflight_result.include_dev_knowledge:
-        print(
-            "Pre-flight router: gated off Google Developer Knowledge tools (unrelated to Google SDKs/APIs).",
-            file=sys.stderr,
-        )
+        if preflight_result is not None:
+            if not preflight_result.include_dev_knowledge:
+                print(
+                    "Pre-flight router: dev docs hinted off (Turn 2) — tools remain registered "
+                    "for prefix cache invariance.",
+                    file=sys.stderr,
+                )
+            else:
+                print("Pre-flight router: dev docs recommended.", file=sys.stderr)
 
-    # Add tools info to system instruction
+    # Add tools info to system instruction (kept invariant across PRs when dev_knowledge_available is True)
     system_instruction += "\n\n## Tools Availability:"
     system_instruction += (
         "\n- You have workspace skill tools: `list_available_skills` and `load_skill_instructions` to find and load"
         " local project guidelines."
     )
-    if has_dev_knowledge:
+    if dev_knowledge_available:
         system_instruction += (
             "\n- You have Google Developer Knowledge search tools: `search_google_developer_knowledge` and"
             " `get_google_developer_documents` to query official Google APIs, Google Cloud, Firebase, and other"
@@ -365,15 +367,26 @@ def main():
             head_sha=head_sha,
         )
 
+    dynamic_context_sections: list[str] = []
+
     def _assemble_dynamic_prompt(pr_diff: str) -> str:
         sections: list[str] = []
         # Keep dynamic PR metadata in the mutable Turn 2 tail rather than system_instruction so
         # system_instruction stays byte-identical across PRs on the same repository (prefix caching).
         if pr_number:
             sections.append(f"### Pull Request Metadata:\n- **Pull Request Number**: #{pr_number}")
+        if dev_knowledge_available and preflight_result is not None and not preflight_result.include_dev_knowledge:
+            sections.append(
+                "### Pre-Flight Routing Hint:\n"
+                "- This PR does not appear to involve Google SDKs or APIs — "
+                "skip Google Developer Knowledge lookups unless clearly needed."
+            )
         if preloaded_skills_section:
             # Injected strictly in Turn 2 (after invariant Turn 0 baseline) to preserve prefix caching.
             sections.append(preloaded_skills_section)
+        if dynamic_context_sections:
+            # Sparse Mode dynamically selected files live strictly in Turn 2 so Turn 0 stays invariant.
+            sections.append("\n".join(dynamic_context_sections))
         if pr_diff:
             sections.append(pr_diff)
         if visual_diff_summary:
@@ -399,6 +412,8 @@ def main():
         ctx_kwargs["base_sha"] = base_sha
     if accepts_var_kw or "dynamic_multimodal_parts" in ctx_params:
         ctx_kwargs["dynamic_multimodal_parts"] = dynamic_md_parts
+    if accepts_var_kw or "dynamic_context_parts" in ctx_params:
+        ctx_kwargs["dynamic_context_parts"] = dynamic_context_sections
     if image_files and (accepts_var_kw or "visual_diff_files" in ctx_params):
         max_visual_images = gr.get_max_multimodal_images(config)
         visual_candidates = image_files[:max_visual_images] if max_visual_images > 0 else []
@@ -477,9 +492,11 @@ def main():
         )
         codebase_context = ""
         codebase_multimodal_parts = []
+        if dynamic_context_sections:
+            dynamic_context_sections.clear()
         if baseline_included_files:
             pr_diff_prompt = gr.build_pr_diff_prompt(text_files, config, **diff_base_kwargs)
-            dynamic_pr_prompt = _assemble_dynamic_prompt(pr_diff_prompt)
+        dynamic_pr_prompt = _assemble_dynamic_prompt(pr_diff_prompt)
         contents_to_send = _assemble_direct_contents(
             codebase_context, codebase_multimodal_parts, dynamic_pr_prompt, tail_visual_parts
         )
@@ -946,6 +963,7 @@ def main():
                     "thinking_level": thinking_level or "default",
                     "thinking_overridden": not thinking_is_auto,
                     "followup_capped": followup_capped,
+                    "dev_knowledge_available": dev_knowledge_available,
                     "include_dev_knowledge": preflight_result.include_dev_knowledge,
                     "matched_skills": injected_skill_names,
                 }

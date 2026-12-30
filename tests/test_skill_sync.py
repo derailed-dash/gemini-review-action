@@ -19,6 +19,7 @@ from gemini_review.config import (
     DEFAULT_ATTACH_MARKDOWN_IMAGES,
     DEFAULT_MAX_CONTEXT_BYTES,
     DEFAULT_MODEL,
+    DEFAULT_THINKING_LEVEL,
 )
 from gemini_review.personas import (
     PERSONA_DAZBO,
@@ -90,6 +91,7 @@ def test_install_skill_documents_all_personas() -> None:
     ("input_name", "expected_default"),
     [
         ("gemini_model", DEFAULT_MODEL),
+        ("thinking_level", DEFAULT_THINKING_LEVEL),
         ("attach_markdown_images", DEFAULT_ATTACH_MARKDOWN_IMAGES),
         ("max_context_bytes", str(DEFAULT_MAX_CONTEXT_BYTES)),
     ],

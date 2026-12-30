@@ -379,19 +379,31 @@ class TestConfigAndModelResolution:
         assert build_thinking_config("auto", model="gemini-4-hydrogen") is None
         assert build_thinking_config("AUTO", model="gemini-4-neon") is None
 
-        # get_thinking_level honours env > config and preserves falsy '0' / False
-        from gemini_review.config import get_thinking_level
+        # get_thinking_level honours env > config > 'medium' and preserves falsy '0' / False / 'none' / 'auto'
+        from gemini_review.config import DEFAULT_THINKING_LEVEL, get_thinking_level
 
+        assert DEFAULT_THINKING_LEVEL == "medium"
         monkeypatch.delenv("GEMINI_THINKING_LEVEL", raising=False)
-        assert get_thinking_level() == ""
+        assert get_thinking_level() == DEFAULT_THINKING_LEVEL
+        assert get_thinking_level({}) == DEFAULT_THINKING_LEVEL
+        assert get_thinking_level({"thinking_level": ""}) == DEFAULT_THINKING_LEVEL
+        monkeypatch.setenv("GEMINI_THINKING_LEVEL", "   ")
+        assert get_thinking_level() == DEFAULT_THINKING_LEVEL
+        monkeypatch.delenv("GEMINI_THINKING_LEVEL", raising=False)
         assert get_thinking_level({"thinking_level": 0}) == "0"
         assert get_thinking_level({"thinking_level": False}) == "False"
+        assert get_thinking_level({"thinking_level": "none"}) == "none"
+        assert get_thinking_level({"thinking_level": "minimal"}) == "minimal"
+        assert get_thinking_level({"thinking_level": "low"}) == "low"
         assert get_thinking_level({"thinking_level": "medium"}) == "medium"
+        assert get_thinking_level({"thinking_level": "high"}) == "high"
+        assert get_thinking_level({"thinking_level": "xhigh"}) == "xhigh"
         monkeypatch.setenv("GEMINI_THINKING_LEVEL", "auto")
         assert get_thinking_level({"thinking_level": "low"}) == "auto"
 
         action_yml = (Path(__file__).resolve().parent.parent / "action.yml").read_text(encoding="utf-8")
         for key, expected_default in (
+            ("thinking_level", DEFAULT_THINKING_LEVEL),
             ("enable_preflight_router", "true"),
             ("preflight_confidence_threshold", f"{DEFAULT_PREFLIGHT_CONFIDENCE_THRESHOLD:.2f}"),
         ):

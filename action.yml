@@ -87,11 +87,11 @@ inputs:
     required: false
     default: '.github/review-instruction-additions.md'
   thinking_level:
-    description: "Thinking / reasoning level for Gemini models (e.g. 'auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'none', or numeric budget on Gemini 3). Empty or 'auto' allows the pre-flight router to choose dynamically; explicit values override the router."
+    description: "Thinking / reasoning level for Gemini models (default: 'medium' to keep all PRs on one repo implicit cache; supports 'minimal', 'low', 'medium', 'high', 'xhigh', 'none', numeric budget on Gemini 3, or opt-in 'auto' to let the Decisions pre-flight router choose low/medium/high dynamically)."
     required: false
-    default: ''
+    default: 'medium'
   enable_preflight_router:
-    description: 'Run the Decisions API pre-flight PR router (gemini-decision-2) to route thinking_level, pre-inject matched skills into Turn 2, and gate Developer Knowledge tools (Gemini Developer API and Gemini Platform global/us/eu endpoints; skipped on single-region locations).'
+    description: 'Run the Decisions API pre-flight PR router (gemini-decision-2) for Turn 2 skill pre-injection and Turn 2 Developer Knowledge hints (even when thinking_level is fixed), plus dynamic thinking_level routing when thinking_level is set to auto (Gemini Developer API and Gemini Platform global/us/eu endpoints; skipped on single-region locations).'
     required: false
     default: 'true'
   preflight_confidence_threshold:

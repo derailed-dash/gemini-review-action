@@ -2976,8 +2976,8 @@ def test_main_skips_duplicate_workspace_rules_in_system_instruction_when_covered
     assert "UNIQUE_WORKSPACE_RULE_MARKER" in sys_uncovered
 
 
-def test_main_preflight_router_applies_thinking_turn2_skills_and_tool_gating(mocker):
-    """Pre-flight router routes thinking_level, injects matched skills into Turn 2 only, and gates Dev Docs."""
+def test_main_preflight_router_applies_thinking_turn2_skills_and_dev_docs_hint(mocker, capsys):
+    """Pre-flight router routes thinking_level, injects matched skills and Dev Docs hint into Turn 2 only."""
     from gemini_pr_review import main
     from gemini_review.preflight import PreflightRoutingResult, PreflightSkillMatch
 
@@ -3031,18 +3031,196 @@ def test_main_preflight_router_applies_thinking_turn2_skills_and_tool_gating(moc
     # 1. Routed thinking_level='low' applied
     assert gen_cfg.thinking_config == types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
 
-    # 2. Skill tools stay registered (prefix invariance), while Dev Docs tools are gated off
+    # 2. Both skill tools AND Dev Docs tools stay registered (prefix cache invariance in Segments 2 & 3)
     tool_names = [getattr(t, "__name__", str(t)) for t in (gen_cfg.tools or [])]
     assert "list_available_skills" in tool_names
     assert "load_skill_instructions" in tool_names
-    assert "search_google_developer_knowledge" not in tool_names
-    assert "get_google_developer_documents" not in tool_names
-    assert "Google Developer Knowledge search tools" not in gen_cfg.system_instruction
+    assert "search_google_developer_knowledge" in tool_names
+    assert "get_google_developer_documents" in tool_names
+    assert "Google Developer Knowledge search tools" in gen_cfg.system_instruction
 
-    # 3. Pre-loaded skill content appears strictly in Turn 2, NEVER in system_instruction or Turn 0
+    # 3. Pre-loaded skills and Dev Docs hint appear strictly in Turn 2, never in system_instruction or Turn 0
     assert "PRELOADED_SKILL_CONTENT" not in gen_cfg.system_instruction
     assert "PRELOADED_SKILL_CONTENT" not in contents[0].parts[0].text
     assert "PRELOADED_SKILL_CONTENT" in contents[2].parts[0].text
+    assert "Pre-Flight Routing Hint" not in gen_cfg.system_instruction
+    assert "Pre-Flight Routing Hint" not in contents[0].parts[0].text
+    assert "### Pre-Flight Routing Hint:" in contents[2].parts[0].text
+    assert "skip Google Developer Knowledge lookups" in contents[2].parts[0].text
+
+    stderr_out = capsys.readouterr().err
+    assert "dev docs hinted off (Turn 2)" in stderr_out
+    assert "gated off Google Developer Knowledge tools" not in stderr_out
+
+
+def test_main_dev_knowledge_prefix_invariance_across_preflight_toggle(mocker):
+    """tools and system_instruction stay byte-identical whether include_dev_knowledge is True or False."""
+    from gemini_pr_review import main
+    from gemini_review.preflight import PreflightRoutingResult
+
+    def _run_with_dev_docs(include_dev_knowledge: bool):
+        mock_client, _ = _setup_dry_run_main(
+            mocker,
+            {
+                "GEMINI_MODEL": "gemini-4-hydrogen",
+                "GEMINI_THINKING_LEVEL": "medium",
+                "GEMINI_ENABLE_PREFLIGHT_ROUTER": "true",
+            },
+            clear_env=True,
+        )
+        mocker.patch("gemini_review.get_google_auth_headers", return_value={"X-Goog-Api-Key": "dk-test-key"})
+        mocker.patch("gemini_review.discover_available_skills", return_value=[])
+        mocker.patch(
+            "gemini_review.run_preflight_router",
+            return_value=PreflightRoutingResult(
+                complexity="standard",
+                complexity_confidence=0.90,
+                risk_flags={},
+                triggered_risk_flags=[],
+                upward_fallback_applied=False,
+                thinking_level="medium",
+                include_dev_knowledge=include_dev_knowledge,
+                dev_docs_probability=0.91 if include_dev_knowledge else 0.04,
+                matched_skills=[],
+                input_tokens=300,
+                total_tokens=300,
+                cost_usd=0.00003,
+                elapsed_ms=100.0,
+            ),
+        )
+        main()
+        call_kwargs = mock_client.models.generate_content.call_args.kwargs
+        return call_kwargs["config"], call_kwargs["contents"]
+
+    cfg_true, contents_true = _run_with_dev_docs(True)
+    cfg_false, contents_false = _run_with_dev_docs(False)
+
+    # Segments 2 (tools) and 3 (system_instruction) and Turn 0 MUST be byte-identical
+    tools_true = [getattr(t, "__name__", str(t)) for t in (cfg_true.tools or [])]
+    tools_false = [getattr(t, "__name__", str(t)) for t in (cfg_false.tools or [])]
+    assert tools_true == tools_false
+    assert "search_google_developer_knowledge" in tools_true
+    assert "get_google_developer_documents" in tools_true
+    assert cfg_true.system_instruction == cfg_false.system_instruction
+    assert contents_true[0].parts[0].text == contents_false[0].parts[0].text
+
+    # Turn 2 contains the skip hint ONLY when include_dev_knowledge=False
+    assert "Pre-Flight Routing Hint" not in contents_true[2].parts[0].text
+    assert "### Pre-Flight Routing Hint:" in contents_false[2].parts[0].text
+    assert "skip Google Developer Knowledge lookups" in contents_false[2].parts[0].text
+
+
+@pytest.mark.parametrize(
+    ("env_extra", "auth_headers"),
+    [
+        ({"DISABLE_DEVELOPER_KNOWLEDGE": "true"}, {"X-Goog-Api-Key": "dk-test-key"}),
+        ({}, {}),
+    ],
+)
+def test_main_dev_knowledge_omits_tools_and_turn2_hint_when_unavailable(mocker, env_extra, auth_headers):
+    """When DISABLE_DEVELOPER_KNOWLEDGE=true or auth is absent, omit both Dev Docs tools and the Turn 2 hint."""
+    from gemini_pr_review import main
+    from gemini_review.preflight import PreflightRoutingResult
+
+    env_vars = {
+        "GEMINI_MODEL": "gemini-4-hydrogen",
+        "GEMINI_THINKING_LEVEL": "medium",
+        "GEMINI_ENABLE_PREFLIGHT_ROUTER": "true",
+        **env_extra,
+    }
+    mock_client, _ = _setup_dry_run_main(mocker, env_vars, clear_env=True)
+    mocker.patch("gemini_review.get_google_auth_headers", return_value=auth_headers)
+    mocker.patch("gemini_review.discover_available_skills", return_value=[])
+    mocker.patch(
+        "gemini_review.run_preflight_router",
+        return_value=PreflightRoutingResult(
+            complexity="standard",
+            complexity_confidence=0.90,
+            risk_flags={},
+            triggered_risk_flags=[],
+            upward_fallback_applied=False,
+            thinking_level="medium",
+            include_dev_knowledge=False,
+            dev_docs_probability=None,
+            matched_skills=[],
+            input_tokens=300,
+            total_tokens=300,
+            cost_usd=0.00003,
+            elapsed_ms=100.0,
+        ),
+    )
+
+    main()
+
+    call_kwargs = mock_client.models.generate_content.call_args.kwargs
+    gen_cfg = call_kwargs["config"]
+    contents = call_kwargs["contents"]
+    tool_names = [getattr(t, "__name__", str(t)) for t in (gen_cfg.tools or [])]
+
+    assert "search_google_developer_knowledge" not in tool_names
+    assert "get_google_developer_documents" not in tool_names
+    assert "Google Developer Knowledge search tools" not in gen_cfg.system_instruction
+    assert "Pre-Flight Routing Hint" not in contents[2].parts[0].text
+
+
+def test_main_unset_thinking_level_defaults_to_medium_with_preflight_turn2_routing(mocker, capsys):
+    """Unset or empty GEMINI_THINKING_LEVEL defaults to fixed 'medium' while still running Turn 2 skill/docs routing."""
+    from gemini_pr_review import main
+    from gemini_review.preflight import PreflightRoutingResult, PreflightSkillMatch
+
+    for extra_env in ({}, {"GEMINI_THINKING_LEVEL": ""}):
+        mock_client, _ = _setup_dry_run_main(
+            mocker,
+            {
+                "GEMINI_MODEL": "gemini-helium",
+                "GEMINI_ENABLE_PREFLIGHT_ROUTER": "true",
+                **extra_env,
+            },
+            clear_env=True,
+        )
+        mocker.patch("gemini_review.get_google_auth_headers", return_value={"X-Goog-Api-Key": "dk-test-key"})
+        mocker.patch(
+            "gemini_review.discover_available_skills",
+            return_value=[{"id": "builtin:s1/SKILL.md", "name": "skill-one", "description": "Matched skill"}],
+        )
+        mocker.patch("gemini_review.read_skill_instructions", return_value="PRELOADED_MEDIUM_SKILL")
+        mocker.patch(
+            "gemini_review.run_preflight_router",
+            return_value=PreflightRoutingResult(
+                complexity="trivial",
+                complexity_confidence=0.95,
+                risk_flags={},
+                triggered_risk_flags=[],
+                upward_fallback_applied=False,
+                thinking_level="low",
+                include_dev_knowledge=False,
+                dev_docs_probability=0.03,
+                matched_skills=[
+                    PreflightSkillMatch(
+                        id="builtin:s1/SKILL.md",
+                        name="skill-one",
+                        description="Matched skill",
+                        probability=0.92,
+                    )
+                ],
+                input_tokens=300,
+                total_tokens=300,
+                cost_usd=0.00003,
+                elapsed_ms=100.0,
+            ),
+        )
+
+        main()
+
+        call_kwargs = mock_client.models.generate_content.call_args.kwargs
+        gen_cfg = call_kwargs["config"]
+        contents = call_kwargs["contents"]
+
+        assert gen_cfg.thinking_config == types.ThinkingConfig(thinking_level=types.ThinkingLevel.MEDIUM)
+        assert "PRELOADED_MEDIUM_SKILL" in contents[2].parts[0].text
+        assert "### Pre-Flight Routing Hint:" in contents[2].parts[0].text
+        stderr_out = capsys.readouterr().err
+        assert "thinking_level='medium' overrides routed 'low'" in stderr_out
 
 
 def test_main_explicit_thinking_level_overrides_preflight_router(mocker):

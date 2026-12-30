@@ -107,9 +107,12 @@ class TestGitBaselineTreeHelpers:
         assert captured_cmds[1] == ["git", "fetch", "--no-tags", "--depth=1", "origin", "deadbeef1234"]
         assert captured_envs[1] is not None
         assert captured_envs[1]["GIT_TERMINAL_PROMPT"] == "0"
-        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "1"
+        # Empty reset entry clears persisted actions/checkout extraheader (prevents HTTP 400 duplicate Authorization)
+        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "2"
         assert captured_envs[1]["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
-        assert captured_envs[1]["GIT_CONFIG_VALUE_0"] == f"AUTHORIZATION: basic {expected_b64}"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_0"] == ""
+        assert captured_envs[1]["GIT_CONFIG_KEY_1"] == "http.https://github.com/.extraheader"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_1"] == f"AUTHORIZATION: basic {expected_b64}"
 
     def test_ensure_git_ref_available_appends_to_existing_git_config_count(self, mocker, monkeypatch):
         import base64
@@ -138,11 +141,13 @@ class TestGitBaselineTreeHelpers:
         mocker.patch("gemini_review.repo.subprocess.run", side_effect=_fake_run)
         assert ensure_git_ref_available("deadbeef1234", timeout=15) is True
         assert captured_envs[1] is not None
-        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "2"
+        assert captured_envs[1]["GIT_CONFIG_COUNT"] == "3"
         assert captured_envs[1]["GIT_CONFIG_KEY_0"] == "core.autocrlf"
         assert captured_envs[1]["GIT_CONFIG_VALUE_0"] == "false"
         assert captured_envs[1]["GIT_CONFIG_KEY_1"] == "http.https://github.com/.extraheader"
-        assert captured_envs[1]["GIT_CONFIG_VALUE_1"] == f"AUTHORIZATION: basic {expected_b64}"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_1"] == ""
+        assert captured_envs[1]["GIT_CONFIG_KEY_2"] == "http.https://github.com/.extraheader"
+        assert captured_envs[1]["GIT_CONFIG_VALUE_2"] == f"AUTHORIZATION: basic {expected_b64}"
 
     def test_ensure_git_ref_available_logs_warning_and_redacts_token_on_failure(self, mocker, monkeypatch, capsys):
         import base64
@@ -541,3 +546,132 @@ class TestInvariantBaselineContextAndModes:
         assert "Pre-PR baseline content is already included" not in sent
         assert "--- Full Current File Content ---" in sent
         assert "HEAD_APP_UNIQUE" in sent
+
+
+def test_auto_mode_switches_directly_to_sparse_when_baseline_exceeds_max_context_bytes(tmp_path, monkeypatch, capsys):
+    """When baseline_total_size > max_context_bytes in auto mode, go straight to Sparse Mode.
+
+    Regression guard: subtracting PR-modified files in Working-Tree fallback must NEVER shrink
+    the remaining files back below max_context_bytes and accidentally enter Working-Tree Full Mode.
+    """
+    from gemini_review.context import build_codebase_context
+
+    # Real git repo: big PR-modified file (700 B) + small other file (300 B) => 1,000 B > 800 B limit
+    repo, base_sha = _init_temp_repo(
+        tmp_path,
+        {"README.md": "R" * 300, "big_pr_file.py": "X" * 700},
+    )
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GEMINI_CONTEXT_MODE", "auto")
+    monkeypatch.setenv("GEMINI_MAX_CONTEXT_BYTES", "800")
+
+    telemetry: dict = {}
+    ctx = build_codebase_context(
+        [{"filename": "big_pr_file.py", "status": "modified", "patch": "+y"}],
+        {},
+        base_sha=base_sha,
+        context_telemetry=telemetry,
+    )
+
+    assert telemetry["context_mode"] == "sparse"
+    assert telemetry["baseline_included"] is True
+    assert telemetry["baseline_included_files"] == {"README.md"}
+    assert "=== Repository Context (Large Codebase) ===" in ctx
+    assert "=== Repository Context (Full Codebase) ===" not in ctx
+    stderr_out = capsys.readouterr().err
+    assert "exceeds max_context_bytes (800 bytes); switching directly to Sparse Context Mode" in stderr_out
+
+
+def test_sparse_mode_invariant_turn0_across_different_prs_and_dynamic_selections(tmp_path, monkeypatch, mocker):
+    """In Sparse Mode with base_sha, Turn 0 (file tree + core docs) stays byte-identical across PRs.
+
+    PR edits to core docs, newly added files, and differing dynamic context selections must NEVER
+    mutate Turn 0; dynamically selected files are routed into dynamic_context_parts (Turn 2).
+    """
+    import json
+
+    from gemini_review.context import build_codebase_context
+
+    repo, base_sha = _init_temp_repo(
+        tmp_path,
+        {
+            "README.md": "BASE_README_" + ("R" * 200),
+            "AGENTS.md": "BASE_AGENTS_" + ("A" * 150),
+            "src/a.py": "BASE_A_" + ("a" * 400),
+            "src/b.py": "BASE_B_" + ("b" * 400),
+            "src/c.py": "BASE_C_" + ("c" * 400),
+        },
+    )
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GEMINI_CONTEXT_MODE", "auto")
+    monkeypatch.setenv("GEMINI_MAX_CONTEXT_BYTES", "800")
+
+    mock_client = mocker.MagicMock()
+
+    # PR 1: edits README.md (a core doc) and src/a.py; dynamic selection picks src/b.py
+    (repo / "README.md").write_text("HEAD_EDITED_README_PR1", encoding="utf-8")
+    (repo / "src/a.py").write_text("HEAD_EDITED_A_PR1", encoding="utf-8")
+    mock_client.models.generate_content.return_value = mocker.Mock(
+        text=json.dumps({"selected_files": ["src/b.py"], "reasoning": "PR1 needs src/b.py"}),
+        usage_metadata=None,
+    )
+    dyn_1: list[str] = []
+    tel_1: dict = {}
+    ctx_1 = build_codebase_context(
+        [
+            {"filename": "README.md", "status": "modified", "patch": "+HEAD_EDITED_README_PR1"},
+            {"filename": "src/a.py", "status": "modified", "patch": "+HEAD_EDITED_A_PR1"},
+        ],
+        {},
+        client=mock_client,
+        model="gemini-helium",
+        base_sha=base_sha,
+        context_telemetry=tel_1,
+        dynamic_context_parts=dyn_1,
+    )
+
+    # PR 2: adds src/new_file.py and edits src/b.py; dynamic selection picks src/c.py
+    (repo / "src/new_file.py").write_text("NEW_FILE_PR2", encoding="utf-8")
+    (repo / "src/b.py").write_text("HEAD_EDITED_B_PR2", encoding="utf-8")
+    mock_client.models.generate_content.return_value = mocker.Mock(
+        text=json.dumps({"selected_files": ["src/c.py"], "reasoning": "PR2 needs src/c.py"}),
+        usage_metadata=None,
+    )
+    dyn_2: list[str] = []
+    tel_2: dict = {}
+    ctx_2 = build_codebase_context(
+        [
+            {"filename": "src/new_file.py", "status": "added", "patch": "+NEW_FILE_PR2"},
+            {"filename": "src/b.py", "status": "modified", "patch": "+HEAD_EDITED_B_PR2"},
+        ],
+        {},
+        client=mock_client,
+        model="gemini-helium",
+        base_sha=base_sha,
+        context_telemetry=tel_2,
+        dynamic_context_parts=dyn_2,
+    )
+
+    # Turn 0 MUST be byte-identical across both PRs
+    assert ctx_1 == ctx_2
+    assert "BASE_README_" in ctx_1
+    assert "BASE_AGENTS_" in ctx_1
+    assert "HEAD_EDITED_README_PR1" not in ctx_1
+    assert "src/new_file.py" not in ctx_1
+    assert "Dynamically Selected" not in ctx_1
+    assert "BASE_B_" not in ctx_1
+    assert "BASE_C_" not in ctx_1
+
+    # Dynamically selected files live strictly in dynamic_context_parts (Turn 2)
+    dyn_1_text = "\n".join(dyn_1)
+    dyn_2_text = "\n".join(dyn_2)
+    assert "Dynamically Selected" in dyn_1_text
+    assert "BASE_B_" in dyn_1_text
+    assert "Dynamically Selected" in dyn_2_text
+    assert "BASE_C_" in dyn_2_text
+
+    # Core baseline files are recorded for Full Current File Content deduplication
+    assert tel_1["context_mode"] == "sparse"
+    assert tel_1["baseline_included"] is True
+    assert tel_1["baseline_included_files"] == {"README.md", "AGENTS.md"}
+    assert tel_2["baseline_included_files"] == {"README.md", "AGENTS.md"}

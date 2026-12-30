@@ -253,11 +253,16 @@ def ensure_git_ref_available(ref: str, *, timeout: int = 30, github_token: str |
             existing_count = max(0, int(fetch_env.get("GIT_CONFIG_COUNT", "0")))
         except ValueError:
             existing_count = 0
+        # Prepend an empty reset entry so Git clears any persisted extraheader from
+        # actions/checkout (persist-credentials: true) before adding our ephemeral token,
+        # avoiding HTTP 400 "Duplicate header: Authorization" from GitHub.
         fetch_env.update(
             {
-                "GIT_CONFIG_COUNT": str(existing_count + 1),
+                "GIT_CONFIG_COUNT": str(existing_count + 2),
                 f"GIT_CONFIG_KEY_{existing_count}": f"http.{server_url}/.extraheader",
-                f"GIT_CONFIG_VALUE_{existing_count}": f"AUTHORIZATION: basic {basic_auth}",
+                f"GIT_CONFIG_VALUE_{existing_count}": "",
+                f"GIT_CONFIG_KEY_{existing_count + 1}": f"http.{server_url}/.extraheader",
+                f"GIT_CONFIG_VALUE_{existing_count + 1}": f"AUTHORIZATION: basic {basic_auth}",
             }
         )
 

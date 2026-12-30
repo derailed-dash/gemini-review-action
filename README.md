@@ -60,7 +60,7 @@ See the supporting blog post about this action [here](https://medium.com/google-
 - **Multimodal Context, Visual PR Diffing & Triage Screenshots**: Inspects repository visual assets, issue screenshots, and documents (PNG, JPEG, WebP, GIF, SVG, PDF). Local images referenced in Markdown docs and remote screenshots embedded in issues (`github.com/user-attachments/assets/...`, `githubusercontent.com/...`) are automatically extracted and attached with tiered per-part `media_resolution` (`medium` for context/PDFs/triage to cut vision tokens by 50%; `high` for active visual diffs). When PRs modify or rename images, Gemini performs side-by-side visual diffing between baseline and updated versions to catch visual regressions and layout issues. Includes in-memory SVG-to-PNG rasterisation (`resvg-py`) and intelligent deterministic downscaling (Pillow) to minimise token consumption and latency.
 - **Hybrid Codebase Context**: Automatically includes codebase context based on the overall size of the codebase. If the codebase isn't huge, the entire repo is loaded into context; but if it is huge, the agent reads the overall directory tree and judiciously includes a subset of the repo. (Note that it always reads markdown files, dependency files, packaging files, etc.)
 - **Interactive Suggestions**: Formats code recommendations inside native GitHub ` ```suggestion ` blocks for one-click merge applications.
-- **Triggers**: The action triggers automatically in response to PR events. It can also be triggered by posting a comment in the PR starting with `/gemini-review`.
+- **Triggers**: By default, the action triggers automatically when a PR is `opened`, `ready_for_review`, or `reopened` (not on every push, to avoid extra billed runs). Run follow-on reviews manually at any time by commenting `/gemini-review` on the PR, or opt in to automatic re-reviews on every push by adding `synchronize` to `pull_request.types`.
 - **Fast-Execution Composite Action**: Avoids containerisation build/pull latency (no slow `docker build` on every execution) by running as a native composite action.
 - **Cross-Platform Support**: Runs natively on Linux, macOS, and Windows runners (both GitHub-hosted and self-hosted).
 - **Modern SDK Execution**: Leverages the modern Google GenAI SDK (`google-genai`).
@@ -284,6 +284,9 @@ jobs:
         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
       )
     runs-on: ubuntu-latest
+    concurrency:
+      group: gemini-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: write
@@ -305,6 +308,7 @@ jobs:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           gemini_model: 'gemini-helium'
+          thinking_level: 'medium'           # Cache-friendly default (keeps PRs on one repo cache); set 'auto' for dynamic routing on high-volume, small, or risk-sensitive repos
           language: 'English (UK)'           # Optional (e.g. English (UK), French, Spanish)
           # persona: 'straight'                # Optional: straight (default), dazbo, palpatine, rick
           # timeout: '60'                     # Optional API timeout in seconds
@@ -401,12 +405,13 @@ You can define exclusions in two ways:
 > [!NOTE]
 > Regardless of your workflow's `paths` trigger, the underlying Python script automatically filters out binary, locked, and encrypted files (such as `.png`, `.enc`, `package-lock.json`, and `uv.lock`) before sending the code context to Google Gemini.
 
-#### Triggering Reviews via Comments
+#### Triggering Follow-On Reviews (Manual vs Automatic)
 
-If the workflow is configured to allow triggering via comments (e.g. with the `issue_comment` trigger as shown in the example above), you can trigger a code review manually at any time by posting a comment on the Pull Request:
+By default, the starter workflow only triggers automatically on `opened`, `ready_for_review`, and `reopened` (`synchronize` is omitted so follow-on commits do not incur unexpected billed runs):
 
-* Simply comment `/gemini-review` on the PR.
-* **Security & Access Control:** To prevent unauthorised runs and control costs, the action will only trigger if the commenter is an `OWNER`, `MEMBER`, or `COLLABORATOR` of the repository.
+* **Manual follow-on reviews (default):** Comment `/gemini-review` on the PR whenever you are ready for another review round after pushing fixes.
+* **Automatic follow-on reviews (opt-in):** Add `synchronize` to `on.pull_request.types` (`[opened, synchronize, ready_for_review, reopened]`) if you want a fresh review automatically on every push. Keep `skip_inline_suggestions: 'true'` (default) so accepting GitHub UI inline suggestions does not trigger redundant runs.
+* **Security & Access Control:** To prevent unauthorised runs and control costs, `/gemini-review` comments only trigger if the commenter is an `OWNER`, `MEMBER`, or `COLLABORATOR` of the repository.
 
 ### Issues Triage Action Definition
 
@@ -487,8 +492,8 @@ Excluded comments never reach the prompt and are not counted in the reported tok
 | `persona` | Reviewer persona overlay (`straight`, `dazbo`, `palpatine`, `rick`). | No | `straight` |
 | `custom_instructions` | Custom instructions or guardrails to extend the review prompt. Can be inline text or a file path in the repository (e.g. `.github/review-instruction-additions.md`). | No | `.github/review-instruction-additions.md` |
 | `skip_inline_suggestions` | Whether to skip automated re-reviews when a commit is created by accepting an inline suggestion via GitHub UI. | No | `'true'` |
-| `thinking_level` | Thinking level for reasoning models (`auto`, `minimal`, `low`, `medium`, `high`, `xhigh` on `gemini-helium`; `low`–`xhigh` on `gemini-4-hydrogen`/`gemini-4-neon`; or `off`/integer token budget on Gemini 3). Empty or `'auto'` lets the pre-flight router choose dynamically (otherwise model default applies); explicit values override the router. See [Reasoning & Thinking Budget Control](#reasoning--thinking-budget-control). | No | `''` |
-| `enable_preflight_router` | Run the Decisions API pre-flight PR router (`gemini-decision-2`) on the Gemini Developer API and Gemini Platform multi-region endpoints (`global`, `us`, `eu`) to dynamically route `thinking_level`, pre-inject up to 3 matched skills into Turn 2, and gate Developer Knowledge tools (skipped cleanly on single-region locations). | No | `'true'` |
+| `thinking_level` | Thinking level for reasoning models (`medium` default to keep all PRs on one repo implicit cache; supports `minimal`, `low`, `medium`, `high`, `xhigh` on `gemini-helium`; `low`–`xhigh` on `gemini-4-hydrogen`/`gemini-4-neon`; `off`/integer token budget on Gemini 3; or opt-in `'auto'` for dynamic Decisions-based routing on high-volume, small, or risk-sensitive repos). See [Reasoning & Thinking Budget Control](#reasoning--thinking-budget-control). | No | `'medium'` |
+| `enable_preflight_router` | Run the Decisions API pre-flight PR router (`gemini-decision-2`) on the Gemini Developer API and Gemini Platform multi-region endpoints (`global`, `us`, `eu`) for Turn 2 skill pre-injection (up to 3 matched skills) and Turn 2 Developer Knowledge routing hints (keeping tool declarations invariant for prefix caching even when `thinking_level` is fixed), plus dynamic `thinking_level` routing when `thinking_level: 'auto'` is opted in (skipped cleanly on single-region locations). | No | `'true'` |
 | `preflight_confidence_threshold` | Probability confidence threshold in `(0.0, 1.0]` used by the pre-flight router for thinking/skill routing and safe upward fallback. | No | `'0.75'` |
 | `context_mode` | Codebase background context strategy: `'auto'` (default: Invariant Baseline / Full under `max_context_bytes`, else Sparse), `'full'` (force Full Context), `'sparse'` (force Sparse Context with file tree, core docs, and dynamic selection), or `'diff_only'` (skip repository background dump). | No | `'auto'` |
 | `max_context_bytes` | Total byte ceiling across repository text files before `'auto'` switches from Full Context Mode to Sparse Context Mode (default: 1 MB). | No | `'1048576'` |
@@ -516,12 +521,12 @@ Excluded comments never reach the prompt and are not counted in the reported tok
 
 When using reasoning models (such as `gemini-helium`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-carbon`, or `gemini-3.8-flash`), Gemini uses internal reasoning ("thinking") tokens to analyse code diffs, architectural implications, and complex issue triage before outputting a response.
 
-* **Default Behaviour (when omitted or `'auto'`) & Pre-Flight PR Router (Gemini Developer API & Gemini Platform `global`/`us`/`eu`)**:
-  When `enable_preflight_router: 'true'` (default) and running against the Gemini Developer API (`GEMINI_API_KEY`) or Gemini Platform multi-region endpoints (`global`, `us`, `eu`), a single sub-second **`gemini-decision-2`** call inspects a compact summary of the PR diff (first 40 lines per file, without downloading the full codebase baseline) and bundles three routing decisions:
-  1. **Dynamic `thinking_level` (Confidence-Safe Upward Fallback & Follow-Up Cap)**: Scores `pr_complexity` (`trivial` | `standard` | `complex`) alongside three risk flags (`touches_security_or_auth`, `touches_concurrency_or_state`, `architectural_or_schema_change`). Confident `trivial` PRs with all risk flags confidently false route down to `'low'`, `standard` PRs route to `'medium'`, and any triggered risk flag, `complex` classification, or low-confidence score falls back **upward** (`'medium'` or `'high'`) — never downward. On **follow-up review rounds** (when prior inline review threads or bot review summaries already exist on the PR), auto-routed `'high'`/`'xhigh'` levels are capped to `'medium'` (shown as `(follow-up cap)` in the telemetry table) to avoid overspending thinking tokens on iterative fix checks. An explicit `thinking_level` (e.g. `'medium'` or `'high'`) always overrides both the router and the follow-up cap while keeping skill pre-injection and tool gating active. *(Note: this router never swaps `gemini_model`, protecting per-model implicit prefix caching.)*
+* **Default Behaviour (`thinking_level: 'medium'`) & Pre-Flight PR Router (Gemini Developer API & Gemini Platform `global`/`us`/`eu`)**:
+  `thinking_level` defaults to fixed **`'medium'`** so every PR and follow-up push shares a single repo-wide implicit prefix cache (because `thinking_level` serialises at Token 0 inside `config`, dynamic switching splits the repo cache into up to three buckets — `low`, `medium`, and `high` — where one extra cold miss on a large Full Context or low-volume repo can outweigh dozens of runs' worth of thinking savings). Meanwhile, `enable_preflight_router: 'true'` remains enabled by default so a single sub-second **`gemini-decision-2`** call over a compact PR diff summary (first 40 lines per file, without downloading the full codebase baseline) still delivers cache-safe Turn 2 routing:
+  1. **Opt-In Dynamic `thinking_level` (`thinking_level: 'auto'`, Confidence-Safe Upward Fallback & Follow-Up Cap)**: Recommended as an opt-in for high-volume team repos, small codebases, or risk-sensitive repos. When `thinking_level: 'auto'` is set, the router scores `pr_complexity` (`trivial` | `standard` | `complex`) alongside three risk flags (`touches_security_or_auth`, `touches_concurrency_or_state`, `architectural_or_schema_change`). Confident `trivial` PRs with all risk flags confidently false route down to `'low'`, `standard` PRs route to `'medium'`, and any triggered risk flag, `complex` classification, or low-confidence score falls back **upward** (`'medium'` or `'high'`) — never downward. On **follow-up review rounds** (when prior inline review threads or bot review summaries already exist on the PR), auto-routed `'high'`/`'xhigh'` levels are capped to `'medium'` (shown as `(follow-up cap)` in the telemetry table). Any fixed `thinking_level` (including the `'medium'` default) overrides both the router's thinking level and the follow-up cap while keeping Turn 2 skill pre-injection and Developer Knowledge hints active. *(Note: this router never swaps `gemini_model`, protecting per-model implicit prefix caching.)*
   2. **Pre-Flight Skill Injection (Turn 2 Cache-Safe)**: Evaluates discovered skills and pre-loads up to 3 confident matches directly into **Turn 2** (strictly after the static `base_sha` baseline prefix) so the model skips multi-turn skill discovery without invalidating Gemini 4's prefix cache.
-  3. **Developer Knowledge Tool Gating**: Gates off `search_google_developer_knowledge` / `get_google_developer_documents` when the PR is confidently unrelated to Google APIs or Cloud SDKs (leaving tools attached whenever uncertain).
-  When running on an unsupported single-region Gemini Platform location (e.g. `us-central1`), or if the router is disabled or errors, it skips cleanly and leaves `thinking_config=None` (or your explicit `thinking_level`).
+  3. **Developer Knowledge Turn 2 Hint (Cache-Safe)**: Keeps `search_google_developer_knowledge` / `get_google_developer_documents` permanently registered in `tools` and `system_instruction` whenever credentials are configured (so Segments 2 & 3 stay byte-identical across PRs for implicit prefix caching), and injects a concise Turn 2 routing hint telling the model to skip Google Developer Knowledge lookups when the PR is confidently unrelated to Google APIs or Cloud SDKs.
+  When running on an unsupported single-region Gemini Platform location (e.g. `us-central1`), or if the router is disabled or errors, it skips cleanly and applies your fixed `thinking_level` (default `'medium'`, or `thinking_config=None` if `'auto'` was requested).
 * **Categorical Thinking Levels (Gemini 4 & Gemini 3)**:
   * **`gemini-helium` (default) & future named models**: Supports all 5 levels: `'minimal'`, `'low'`, `'medium'`, `'high'`, and `'xhigh'`. Setting `'off'`, `'false'`, `'disabled'`, or `'0'` automatically logs a warning and clamps to `'minimal'` upfront.
   * **`gemini-4-*` (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`)**: Supports `'low'`, `'medium'`, `'high'`, plus `'xhigh'` (extra-high) on `gemini-4-hydrogen` and `gemini-4-neon`. Because Gemini 4 enforces `'low'` as its minimum reasoning level (rejecting `'minimal'` and `thinking_budget=0` with `400 INVALID_ARGUMENT`), setting `'off'`, `'false'`, `'disabled'`, `'minimal'`, or `'0'` on any `gemini-4-*` model automatically logs a warning and clamps to `'low'` upfront.
@@ -534,8 +539,10 @@ Thinking token usage and its associated cost are tracked and reported separately
 
 ```yaml
         with:
-          # Balanced default thinking level for Gemini 4 PR reviews (use 'low' for fast issue triage or trivial PRs)
+          # Cache-friendly default: keeps all PRs on one repo implicit cache (use 'low' for fast issue triage)
           thinking_level: 'medium'
+          # Opt in to dynamic Decisions-based thinking routing on high-volume, small, or risk-sensitive repos:
+          # thinking_level: 'auto'
           # Or choose 'high' or 'xhigh' (on gemini-helium / gemini-4-hydrogen / gemini-4-neon) for deeper architectural analysis
           # thinking_level: 'high'
 ```
@@ -790,7 +797,7 @@ Token Usage: 265,849 input tokens (94.4% cached), 210 output tokens, 2,048 think
 * **Cached Context Tokens (`├── Cached Context Tokens`)**: The portion of input tokens hitting Gemini's context cache. Context caching applies **exclusively to input tokens**, delivering a **95% discount** (`0.05x`) on Gemini Helium (`gemini-helium`) and Gemini 4 (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-carbon`) when running with Durable Implicit Caching on **Vertex AI (`global` recommended, or `us`; `eu` is supported on `gemini-4-*`) via WIF/ADC** (AI Studio `GEMINI_API_KEY` offers best-effort ephemeral caching only), and a **90% discount** (`0.1x`) via explicit `CachedContent` handles on Gemini 3 models on both AI Studio and Vertex AI.
 * **PR Comments History Tokens (`├── PR Comments History Tokens`)**: The exact token count consumed by historical inline review threads and conversation comments fetched via the GitHub API and included in the dynamic review context.
 * **Un-cached Fresh Tokens (`└── Un-cached Fresh Tokens`)**: The newly introduced PR diff lines and dynamic skill instructions, billed at standard input rates.
-* **Pre-Flight Router Tokens & Cost (`gemini-decision-2`)**: When the Decisions API pre-flight router runs (Gemini Developer API or Gemini Platform `global`/`us`/`eu`), the telemetry table also reports `Pre-Flight Router Tokens`, `Pre-Flight Routing` (complexity, routed `thinking_level`, Dev Docs gate, and Turn 2 pre-loaded skills), and `Cost (pre-flight router)` (billed flat at `$0.10 / 1M` input tokens, `0` output tokens).
+* **Pre-Flight Router Tokens & Cost (`gemini-decision-2`)**: When the Decisions API pre-flight router runs (Gemini Developer API or Gemini Platform `global`/`us`/`eu`), the telemetry table also reports `Pre-Flight Router Tokens`, `Pre-Flight Routing` (complexity, routed `thinking_level`, Dev Docs Turn 2 hint status, and Turn 2 pre-loaded skills), and `Cost (pre-flight router)` (billed flat at `$0.10 / 1M` input tokens, `0` output tokens).
 * **Thinking / Reasoning Tokens**: The internal reasoning tokens consumed by Gemini reasoning models (e.g. `gemini-helium`) while evaluating complex logic and diffs.
 * **Output Tokens**: The final structured review tokens (markdown comments and suggestions) returned by the model.
 * **Cost (thinking / reasoning) & Cost (response output)**: Under the Google Gemini API pricing model, reasoning/thinking tokens are billed at the **standard output rate** (`rate.output`). Whenever thinking tokens are generated, the cost report transparently splits out the cost of reasoning from the cost of final response candidates, giving you full visibility into the cost impact of your chosen `thinking_level`.
@@ -919,7 +926,7 @@ Here is an overview of the directory tree and the purpose of each file:
 │   ├── github.py            # GitHub REST API interactions & review submission
 │   ├── multimodal.py        # Image/PDF MIME detection, SVG-to-PNG rasterisation, Pillow downscaling & image extraction
 │   ├── personas.py          # Reviewer persona registry & prompt generation
-│   ├── preflight.py         # Decisions API Wave 2 pre-flight PR router (thinking, skills, Dev Docs gate)
+│   ├── preflight.py         # Decisions API Wave 2 pre-flight PR router (thinking, skills, Dev Docs Turn 2 hint)
 │   ├── pricing.py           # Token pricing calculation & review cost estimation
 │   ├── prompts.py           # Prompt builders, system instructions & visual diff assembly
 │   ├── repo.py              # File discovery, file tree generation & candidate bounding

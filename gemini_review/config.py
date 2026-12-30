@@ -27,6 +27,7 @@ DEFAULT_TRIAGE_THRESHOLD = 0.70
 DEFAULT_ENABLE_PREFLIGHT_ROUTER = True
 DEFAULT_PREFLIGHT_CONFIDENCE_THRESHOLD = 0.75
 DEFAULT_PREFLIGHT_MAX_SKILLS = 3
+DEFAULT_THINKING_LEVEL = "medium"
 
 
 def get_default_model(explicit_model: str | None = None) -> str:
@@ -469,7 +470,7 @@ def _resolve_probability_threshold(
 
 
 def get_thinking_level(config: dict | None = None) -> str:
-    """Return configured thinking_level (env > config), preserving explicit '0' or 'false' values."""
+    """Return configured thinking_level (env > config > 'medium'), preserving explicit '0' or 'false' values."""
     env_val = os.environ.get("GEMINI_THINKING_LEVEL")
     if env_val is not None and env_val.strip():
         return env_val.strip()
@@ -479,7 +480,7 @@ def get_thinking_level(config: dict | None = None) -> str:
             cleaned = str(cfg_val).strip()
             if cleaned:
                 return cleaned
-    return ""
+    return DEFAULT_THINKING_LEVEL
 
 
 def get_service_tier_fallback(config: dict | None = None) -> bool:
