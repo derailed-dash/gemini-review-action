@@ -436,6 +436,7 @@ def build_codebase_context(
         and context_mode in ("auto", "full")
         and (fn_get_all_repo_files is get_all_repo_files or fn_list_git_tree_files is not list_git_tree_files)
     )
+    force_sparse_from_baseline_limit = False
     if can_try_baseline and base_sha:
         if fn_ensure_git_ref_available(base_sha):
             tree_entries = fn_list_git_tree_files(base_sha)
@@ -487,6 +488,17 @@ def build_codebase_context(
                     context_telemetry["baseline_included"] = True
                     context_telemetry["baseline_included_files"] = included_baseline_files
                 return "\n".join(prompt_parts)
+            elif baseline_entries and context_mode == "auto":
+                # Baseline exceeds max_context_bytes: switch directly to Sparse Context Mode rather
+                # than letting Working-Tree fallback subtract PR-modified files and accidentally enter
+                # cache-busting Working-Tree Full Context Mode.
+                force_sparse_from_baseline_limit = True
+                print(
+                    f"Codebase context: baseline size ({baseline_total_size:,} bytes across "
+                    f"{len(baseline_entries)} files) exceeds max_context_bytes ({max_context_bytes:,} bytes); "
+                    "switching directly to Sparse Context Mode.",
+                    file=sys.stderr,
+                )
         else:
             print(
                 f"Warning: Baseline ref '{base_sha[:12]}' is unavailable; falling back to "
@@ -579,7 +591,9 @@ def build_codebase_context(
         file=sys.stderr,
     )
 
-    use_full = context_mode == "full" or (context_mode == "auto" and total_size <= max_context_bytes)
+    use_full = context_mode == "full" or (
+        context_mode == "auto" and not force_sparse_from_baseline_limit and total_size <= max_context_bytes
+    )
     if use_full:
         if context_telemetry is not None and isinstance(context_telemetry, dict):
             context_telemetry["context_mode"] = "full"

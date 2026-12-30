@@ -546,3 +546,36 @@ class TestInvariantBaselineContextAndModes:
         assert "Pre-PR baseline content is already included" not in sent
         assert "--- Full Current File Content ---" in sent
         assert "HEAD_APP_UNIQUE" in sent
+
+
+def test_auto_mode_switches_directly_to_sparse_when_baseline_exceeds_max_context_bytes(tmp_path, monkeypatch, capsys):
+    """When baseline_total_size > max_context_bytes in auto mode, go straight to Sparse Mode.
+
+    Regression guard: subtracting PR-modified files in Working-Tree fallback must NEVER shrink
+    the remaining files back below max_context_bytes and accidentally enter Working-Tree Full Mode.
+    """
+    from gemini_review.context import build_codebase_context
+
+    # Real git repo: big PR-modified file (700 B) + small other file (300 B) => 1,000 B > 800 B limit
+    repo, base_sha = _init_temp_repo(
+        tmp_path,
+        {"README.md": "R" * 300, "big_pr_file.py": "X" * 700},
+    )
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GEMINI_CONTEXT_MODE", "auto")
+    monkeypatch.setenv("GEMINI_MAX_CONTEXT_BYTES", "800")
+
+    telemetry: dict = {}
+    ctx = build_codebase_context(
+        [{"filename": "big_pr_file.py", "status": "modified", "patch": "+y"}],
+        {},
+        base_sha=base_sha,
+        context_telemetry=telemetry,
+    )
+
+    assert telemetry["context_mode"] == "sparse"
+    assert telemetry["baseline_included"] is False
+    assert "=== Repository Context (Large Codebase) ===" in ctx
+    assert "=== Repository Context (Full Codebase) ===" not in ctx
+    stderr_out = capsys.readouterr().err
+    assert "exceeds max_context_bytes (800 bytes); switching directly to Sparse Context Mode" in stderr_out
